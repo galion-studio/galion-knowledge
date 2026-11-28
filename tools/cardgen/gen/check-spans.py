@@ -40,6 +40,27 @@ def take_chars(text: str, count: int) -> str:
     return text[:count]
 
 
+def iter_passages(row: dict, line_no: int) -> list[tuple[str, dict]]:
+    """Flat passage lines and C1 topic lines (`galion-cardgen-source/1`)."""
+    passages = row.get("passages")
+    schema = row.get("schema")
+    if schema == "galion-cardgen-source/1" or isinstance(passages, list):
+        if str(row.get("status") or "ok") != "ok" or not isinstance(passages, list):
+            return []
+        topic_id = str(
+            row.get("topic_id") or row.get("id") or row.get("passage_id") or f"line-{line_no}"
+        )
+        found = []
+        for index, item in enumerate(passages):
+            if not isinstance(item, dict):
+                continue
+            passage_id = str(item.get("passage_id") or item.get("id") or f"{topic_id}-{index}")
+            found.append((passage_id, item))
+        return found
+    passage_id = str(row.get("passage_id") or row.get("id") or "")
+    return [(passage_id, row)]
+
+
 def load_passages(sources: Path) -> dict[tuple[str, str], dict]:
     found: dict[tuple[str, str], dict] = {}
     files = [sources] if sources.is_file() else sorted(sources.glob("*.jsonl"))
@@ -58,11 +79,11 @@ def load_passages(sources: Path) -> dict[tuple[str, str], dict]:
             if not isinstance(row, dict):
                 print(f"{path}:{line_no}: expected an object", file=sys.stderr)
                 raise SystemExit(1)
-            passage_id = str(row.get("passage_id") or row.get("id") or "")
-            text = row.get("text")
-            if text is None:
-                text = row.get("passage", "")
-            found[(shard, passage_id)] = {"text": str(text)}
+            for passage_id, item in iter_passages(row, line_no):
+                text = item.get("text")
+                if text is None:
+                    text = item.get("passage", "")
+                found[(shard, passage_id)] = {"text": str(text)}
     return found
 
 

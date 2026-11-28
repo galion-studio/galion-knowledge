@@ -10,13 +10,15 @@ Weights, the llama.cpp binary, and the generated cards are not committed. Licenc
 
 ## Source line
 
-C1 writes `sources/<shard>.jsonl`, one JSON object per line. Shard file names are lowercase stems such as `000`.
+C1 writes `sources/<shard>.jsonl`. Shard file names are lowercase stems such as `000`. A line is one topic in schema `galion-cardgen-source/1`:
 
 ```json
-{"passage_id":"openstax-bio-c04-p012","title":"Biology 2e","url":"https://openstax.org/books/biology-2e","author":"OpenStax","date":"2020","accessed":"2026-11-28","licence":"CC-BY-4.0","category":"biology","said_by":"OpenStax","source_class":"primary","text":"The passage the card may quote."}
+{"schema":"galion-cardgen-source/1","status":"ok","topic_id":"cell","category":"biology","passages":[{"passage_id":"openstax-bio-c04-p012","title":"Biology 2e","url":"https://openstax.org/books/biology-2e","author":"OpenStax","date":"2020","accessed":"2026-11-28","licence":"CC-BY-4.0","source_class":"primary","text":"The passage the card may quote."}]}
 ```
 
-`text` may be named `passage`. `licence` may be spelled `license`. A Wikipedia host is not sent to the model. The passage is cut to 6000 characters before the split. Spans in the card are UTF-8 byte offsets into that prefix. `passage_sha256` is the hash of the prefix.
+`status` is `ok`, `miss`, or `error`. Miss and error topics are not sent to the model; the generator records `I don't know.` Licence sits on each passage. A flat passage line, with `text` or `passage` and `licence` or `license`, is still accepted. A Wikipedia host is not sent to the model. The passage is cut to 6000 characters before the split. Spans in the card are UTF-8 byte offsets into that prefix. `passage_sha256` is the hash of the prefix.
+
+A claim is one or more whole chosen sentences. It is not cut mid-sentence. Title and summary words that are not in those sentences are dropped, and the claim becomes the sentences themselves. Figure captions and list fragments are not candidates.
 
 ## What the GPU runs
 

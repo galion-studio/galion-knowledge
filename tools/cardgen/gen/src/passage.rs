@@ -14,7 +14,6 @@ use crate::{Error, Result};
 pub const MAX_PASSAGE_CHARS: usize = 6000;
 pub const MAX_CANDIDATES: usize = 48;
 const MIN_SPAN_CHARS: usize = 24;
-const MAX_SPAN_CHARS: usize = 800;
 
 #[derive(Debug, Clone)]
 pub struct Slice {
@@ -40,6 +39,9 @@ pub struct Passage {
     pub said_by: String,
     pub source_class: String,
     pub candidates: Vec<Slice>,
+    /// Set when C1 already marked the topic miss or error. The generator
+    /// records `I don't know.` and does not call the model.
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug)]
@@ -154,37 +156,135 @@ fn load_jsonl(path: &Path) -> Result<Vec<Passage>> {
                 path.display()
             ))
         })?;
+        for passage in passages_from_object(object, line_no, path)? {
+            if passage.passage_id.is_empty() || passage.passage_id.contains(['\n', '\r']) {
+                return Err(Error::refused(format!(
+                    "{}:{line_no}: passage_id must be a single line",
+                    path.display()
+                )));
+            }
+            if !seen_ids.insert(passage.passage_id.clone()) {
+                return Err(Error::refused(format!(
+                    "{}:{line_no}: duplicate passage_id {}",
+                    path.display(),
+                    passage.passage_id
+                )));
+            }
+            passages.push(passage);
+        }
+    }
+    Ok(passages)
+}
+
+/// A flat passage line, or one C1 topic line (`galion-cardgen-source/1`)
+/// with `status` `ok` / `miss` / `error` and a nested `passages` array.
+/// Licence stays on each passage. Miss and error topics are not sent to the model.
+fn passages_from_object(
+    object: &serde_json::Map<String, Value>,
+    line_no: usize,
+    path: &Path,
+) -> Result<Vec<Passage>> {
+    let schema = first_str(object, &["schema"]);
+    if let Some(schema) = schema.as_deref() {
+        if schema != "galion-cardgen-source/1" {
+            return Err(Error::refused(format!(
+                "{}:{line_no}: unknown schema {schema}",
+                path.display()
+            )));
+        }
+    }
+    let nested = object.get("passages").and_then(Value::as_array).is_some()
+        || schema.as_deref() == Some("galion-cardgen-source/1");
+    if !nested {
         let passage_id = first_str(object, &["passage_id", "id"]).ok_or_else(|| {
             Error::refused(format!("{}:{line_no}: missing passage_id", path.display()))
         })?;
-        if passage_id.is_empty() || passage_id.contains(['\n', '\r']) {
-            return Err(Error::refused(format!(
-                "{}:{line_no}: passage_id must be a single line",
-                path.display()
-            )));
-        }
-        if !seen_ids.insert(passage_id.clone()) {
-            return Err(Error::refused(format!(
-                "{}:{line_no}: duplicate passage_id {passage_id}",
-                path.display()
-            )));
-        }
-        let full = first_str(object, &["text", "passage"]).unwrap_or_default();
-        passages.push(prepare_passage(
-            passage_id,
-            &full,
-            first_str(object, &["title"]).unwrap_or_else(|| "Untitled source".to_string()),
-            first_str(object, &["url"]).unwrap_or_default(),
-            first_str(object, &["author"]).unwrap_or_default(),
-            first_str(object, &["date"]).unwrap_or_default(),
-            first_str(object, &["accessed"]).unwrap_or_default(),
-            first_str(object, &["licence", "license"]).unwrap_or_default(),
-            first_str(object, &["category"]).unwrap_or_default(),
-            first_str(object, &["said_by"]).unwrap_or_default(),
-            first_str(object, &["source_class"]).unwrap_or_default(),
-        ));
+        return Ok(vec![passage_from_fields(object, &passage_id, None)]);
     }
-    Ok(passages)
+
+    let status = first_str(object, &["status"]).unwrap_or_else(|| "ok".to_string());
+    let topic_id = first_str(object, &["topic_id", "id", "passage_id"])
+        .unwrap_or_else(|| format!("line-{line_no}"));
+    match status.as_str() {
+        "miss" => Ok(vec![skipped_passage(topic_id, "source_miss")]),
+        "error" => Ok(vec![skipped_passage(topic_id, "source_error")]),
+        "ok" => {
+            let items = object
+                .get("passages")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    Error::refused(format!(
+                        "{}:{line_no}: status ok needs a passages array",
+                        path.display()
+                    ))
+                })?;
+            let mut out = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let child = item.as_object().ok_or_else(|| {
+                    Error::refused(format!(
+                        "{}:{line_no}: passages[{index}] is not an object",
+                        path.display()
+                    ))
+                })?;
+                let passage_id = first_str(child, &["passage_id", "id"])
+                    .unwrap_or_else(|| format!("{topic_id}-{index}"));
+                out.push(passage_from_fields(child, &passage_id, Some(object)));
+            }
+            Ok(out)
+        }
+        other => Err(Error::refused(format!(
+            "{}:{line_no}: status {other} is not ok, miss, or error",
+            path.display()
+        ))),
+    }
+}
+
+fn passage_from_fields(
+    object: &serde_json::Map<String, Value>,
+    passage_id: &str,
+    topic: Option<&serde_json::Map<String, Value>>,
+) -> Passage {
+    let inherit = |keys: &[&str]| -> String {
+        first_str(object, keys)
+            .or_else(|| topic.and_then(|topic| first_str(topic, keys)))
+            .unwrap_or_default()
+    };
+    let title = inherit(&["title"]);
+    prepare_passage(
+        passage_id.to_string(),
+        &inherit(&["text", "passage"]),
+        if title.is_empty() {
+            "Untitled source".to_string()
+        } else {
+            title
+        },
+        inherit(&["url"]),
+        inherit(&["author"]),
+        inherit(&["date"]),
+        inherit(&["accessed"]),
+        inherit(&["licence", "license"]),
+        inherit(&["category"]),
+        inherit(&["said_by"]),
+        inherit(&["source_class"]),
+    )
+}
+
+fn skipped_passage(passage_id: String, reason: &str) -> Passage {
+    let mut passage = prepare_passage(
+        passage_id,
+        "",
+        "Untitled source".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
+    passage.skip_reason = Some(reason.to_string());
+    passage
 }
 
 fn first_str(object: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -230,6 +330,7 @@ pub fn prepare_passage(
         said_by,
         source_class,
         candidates,
+        skip_reason: None,
     }
 }
 
@@ -267,63 +368,26 @@ pub fn candidate_spans(text: &str) -> Vec<Slice> {
 }
 
 fn add_piece(out: &mut Vec<Slice>, text: &str, abs: usize, piece: &str) {
+    if line_skipped(piece) {
+        return;
+    }
     let Some((lead, end)) = trimmed_bounds(piece) else {
         return;
     };
     let body = &piece[lead..end];
-    let count = body.chars().count();
-    if (MIN_SPAN_CHARS..=MAX_SPAN_CHARS).contains(&count) {
-        push_span(out, text, abs + lead, abs + end);
-        return;
-    }
-    if count < MIN_SPAN_CHARS {
-        return;
-    }
     for (start, stop) in sentence_ranges(body) {
         let sentence = &body[start..stop];
         let Some((slead, send)) = trimmed_bounds(sentence) else {
             continue;
         };
         let sentence = &sentence[slead..send];
-        let scount = sentence.chars().count();
-        let origin = abs + lead + start + slead;
-        if (MIN_SPAN_CHARS..=MAX_SPAN_CHARS).contains(&scount) {
-            push_span(out, text, origin, origin + sentence.len());
-        } else if scount > MAX_SPAN_CHARS {
-            push_windows(out, text, origin, sentence);
+        if sentence.chars().count() < MIN_SPAN_CHARS || sentence_skipped(sentence) {
+            continue;
         }
+        let origin = abs + lead + start + slead;
+        push_span(out, text, origin, origin + sentence.len());
         if out.len() >= MAX_CANDIDATES {
             return;
-        }
-    }
-}
-
-fn push_windows(out: &mut Vec<Slice>, text: &str, origin: usize, sentence: &str) {
-    let mut window_start = 0usize;
-    let mut chars = 0usize;
-    for (idx, ch) in sentence.char_indices() {
-        chars += 1;
-        let boundary = chars >= 400 && ch.is_whitespace();
-        let last = idx + ch.len_utf8() == sentence.len();
-        if boundary || last {
-            let stop = if last { sentence.len() } else { idx };
-            if let Some((lead, end)) = trimmed_bounds(&sentence[window_start..stop]) {
-                let start = origin + window_start + lead;
-                let end_abs = origin + window_start + end;
-                let count = text[start..end_abs].chars().count();
-                if (MIN_SPAN_CHARS..=MAX_SPAN_CHARS).contains(&count) {
-                    push_span(out, text, start, end_abs);
-                }
-            }
-            window_start = if last {
-                sentence.len()
-            } else {
-                idx + ch.len_utf8()
-            };
-            chars = 0;
-            if out.len() >= MAX_CANDIDATES {
-                return;
-            }
         }
     }
 }
@@ -359,28 +423,27 @@ fn trimmed_bounds(text: &str) -> Option<(usize, usize)> {
     }
 }
 
-/// Sentence ends at `.` `?` `!` when the previous byte is not a digit.
-/// `17.5` stays one sentence.
+/// A sentence ends at `.` `?` `!` followed by a break.
+/// Decimals (`17.5`), abbreviations (`Dr.`, `Fig.`), and initials (`A.`, `e.g.`) do not end it.
+/// A sentence that ends on a number (`was 17.5.`) still ends.
+pub fn sentence_bounds(text: &str) -> Vec<(usize, usize)> {
+    sentence_ranges(text)
+}
+
 fn sentence_ranges(piece: &str) -> Vec<(usize, usize)> {
     let bytes = piece.as_bytes();
     let mut ranges = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
-        let byte = bytes[i];
-        if matches!(byte, b'.' | b'?' | b'!') {
-            let prev_digit = i > 0 && bytes[i - 1].is_ascii_digit();
-            let next = bytes.get(i + 1).copied();
-            let at_end = next.is_none_or(|next| next.is_ascii_whitespace());
-            if !prev_digit && at_end {
-                ranges.push((start, i + 1));
-                start = i + 1;
-                while start < bytes.len() && bytes[start].is_ascii_whitespace() {
-                    start += 1;
-                }
-                i = start;
-                continue;
+        if is_sentence_boundary(bytes, i) {
+            ranges.push((start, i + 1));
+            start = i + 1;
+            while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+                start += 1;
             }
+            i = start;
+            continue;
         }
         i += 1;
     }
@@ -388,6 +451,213 @@ fn sentence_ranges(piece: &str) -> Vec<(usize, usize)> {
         ranges.push((start, bytes.len()));
     }
     ranges
+}
+
+fn is_sentence_boundary(bytes: &[u8], index: usize) -> bool {
+    let punct = bytes[index];
+    if !matches!(punct, b'.' | b'?' | b'!') {
+        return false;
+    }
+    if punct == b'.' {
+        if bytes
+            .get(index + 1)
+            .copied()
+            .is_some_and(|byte| byte.is_ascii_digit())
+        {
+            return false;
+        }
+        let word = word_before(bytes, index);
+        if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
+            return false;
+        }
+        if is_abbreviation(word) {
+            return false;
+        }
+    }
+    let mut cursor = index + 1;
+    while cursor < bytes.len() && matches!(bytes[cursor], b'"' | b'\'' | b')' | b']') {
+        cursor += 1;
+    }
+    cursor >= bytes.len() || bytes[cursor].is_ascii_whitespace()
+}
+
+fn word_before(bytes: &[u8], dot: usize) -> &str {
+    let mut start = dot;
+    while start > 0 && bytes[start - 1].is_ascii_alphabetic() {
+        start -= 1;
+    }
+    std::str::from_utf8(&bytes[start..dot]).unwrap_or("")
+}
+
+fn is_abbreviation(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "al" | "approx"
+            | "ca"
+            | "capt"
+            | "cf"
+            | "ch"
+            | "co"
+            | "col"
+            | "corp"
+            | "dept"
+            | "dr"
+            | "ed"
+            | "eds"
+            | "eg"
+            | "eq"
+            | "eqs"
+            | "esq"
+            | "etc"
+            | "fig"
+            | "figs"
+            | "gen"
+            | "gov"
+            | "hon"
+            | "ie"
+            | "inc"
+            | "jr"
+            | "lt"
+            | "ltd"
+            | "mr"
+            | "mrs"
+            | "ms"
+            | "mt"
+            | "no"
+            | "nos"
+            | "ph"
+            | "pp"
+            | "prof"
+            | "ref"
+            | "refs"
+            | "rep"
+            | "rev"
+            | "sec"
+            | "sen"
+            | "sr"
+            | "st"
+            | "univ"
+            | "vol"
+            | "vols"
+            | "vs"
+    )
+}
+
+fn line_skipped(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty()
+        || is_caption_lead(trimmed)
+        || is_list_fragment(trimmed)
+        || is_panel_pair(trimmed)
+}
+
+fn sentence_skipped(sentence: &str) -> bool {
+    is_caption_lead(sentence) || is_list_fragment(sentence) || is_panel_label(sentence)
+}
+
+fn is_panel_pair(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("is correct") && lower.contains("is incorrect")
+}
+
+fn is_panel_label(text: &str) -> bool {
+    let lower = text.trim().trim_end_matches('.').to_ascii_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    words.len() <= 8
+        && words.contains(&"hypothesis")
+        && (words.contains(&"correct") || words.contains(&"incorrect"))
+}
+
+fn is_caption_lead(text: &str) -> bool {
+    let lower = text.trim_start().to_ascii_lowercase();
+    for word in ["fig", "figure", "caption", "plate", "scheme", "diagram"] {
+        if caption_word(&lower, word) {
+            return true;
+        }
+    }
+    let Some(rest) = lower.strip_prefix("table") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    rest.starts_with(|ch: char| ch.is_ascii_digit())
+}
+
+fn caption_word(lower: &str, word: &str) -> bool {
+    let Some(rest) = lower.strip_prefix(word) else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    rest.starts_with('.')
+        || rest.starts_with(':')
+        || rest.starts_with(|ch: char| ch.is_ascii_digit())
+}
+
+fn is_list_fragment(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let mut chars = trimmed.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if matches!(first, '•' | '·' | '–' | '—' | '∙') {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    if matches!(bytes[0], b'-' | b'*' | b'+')
+        && bytes.get(1).is_some_and(|byte| byte.is_ascii_whitespace())
+    {
+        return true;
+    }
+    if trimmed.starts_with('(') {
+        if let Some(end) = trimmed.find(')') {
+            let inner = &trimmed[1..end];
+            let rest = &trimmed[end + 1..];
+            if is_enumerator(inner)
+                && (rest.is_empty() || rest.starts_with(|ch: char| ch.is_whitespace()))
+            {
+                return true;
+            }
+        }
+    }
+    let token_end = trimmed
+        .find(|ch: char| !ch.is_ascii_alphanumeric())
+        .unwrap_or(trimmed.len());
+    if token_end == 0 || token_end > 4 {
+        return false;
+    }
+    let token = &trimmed[..token_end];
+    if !is_enumerator(token) {
+        return false;
+    }
+    let rest = &trimmed[token_end..];
+    if token.len() == 1 && token.as_bytes()[0].is_ascii_uppercase() && rest.starts_with('.') {
+        return false;
+    }
+    if rest.starts_with(')') {
+        let after = &rest[1..];
+        return after.is_empty() || after.starts_with(|ch: char| ch.is_whitespace());
+    }
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        if after_dot.starts_with(|ch: char| ch.is_ascii_digit()) {
+            return false;
+        }
+        return after_dot.is_empty() || after_dot.starts_with(|ch: char| ch.is_whitespace());
+    }
+    false
+}
+
+fn is_enumerator(token: &str) -> bool {
+    if token.is_empty() || token.len() > 4 {
+        return false;
+    }
+    if token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return true;
+    }
+    if token.len() == 1 && token.as_bytes()[0].is_ascii_alphabetic() {
+        return true;
+    }
+    token
+        .bytes()
+        .all(|byte| matches!(byte.to_ascii_lowercase(), b'i' | b'v' | b'x'))
 }
 
 pub fn slug_ok(value: &str) -> bool {
@@ -485,7 +755,10 @@ fn host_of(url: &str) -> Option<String> {
     }
 }
 
-pub fn local_miss_reason(passage: &Passage) -> Option<&'static str> {
+pub fn local_miss_reason(passage: &Passage) -> Option<&str> {
+    if let Some(reason) = passage.skip_reason.as_deref() {
+        return Some(reason);
+    }
     if passage.text.trim().is_empty() {
         return Some("empty_passage");
     }
@@ -501,6 +774,7 @@ pub fn local_miss_reason(passage: &Passage) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn decimal_stays_inside_one_sentence() {
@@ -557,6 +831,58 @@ mod tests {
         assert_eq!(passage.text.chars().count(), MAX_PASSAGE_CHARS);
         let again = format!("{:x}", Sha256::digest(passage.text.as_bytes()));
         assert_eq!(again, passage.sha256);
+    }
+
+    #[test]
+    fn abbreviations_initials_and_decimals_stay_in_the_sentence() {
+        let text = "Dr. A. Smith recorded 17.5 units in the sample bureau table. The next row lists 42 stations for 2024.";
+        let spans = candidate_spans(text);
+        assert_eq!(spans.len(), 2);
+        assert!(spans[0].text.contains("Dr. A. Smith"));
+        assert!(spans[0].text.contains("17.5"));
+        assert!(spans[1].text.starts_with("The next row"));
+        assert!(!spans[0].text.contains("42 stations"));
+    }
+
+    #[test]
+    fn captions_and_list_fragments_are_not_candidates() {
+        let text = "Figure 1. The hypothesis is correct. The hypothesis is incorrect.\n(a) The hypothesis is correct for this panel today.\nThe sample bureau table for 2024 lists 42 stations in the row.";
+        let spans = candidate_spans(text);
+        assert_eq!(spans.len(), 1);
+        assert!(spans[0].text.contains("42 stations"));
+        assert!(!spans[0].text.to_ascii_lowercase().contains("hypothesis"));
+    }
+
+    #[test]
+    fn topic_line_keeps_the_passage_licence() {
+        let raw = r#"{"schema":"galion-cardgen-source/1","status":"ok","topic_id":"cell","category":"biology","passages":[{"passage_id":"p1","text":"The sample bureau table for 2024 lists 42 stations in the published row.","title":"Biology 2e","url":"https://openstax.org/books/biology-2e","author":"OpenStax","date":"2020","licence":"CC-BY-4.0"}]}"#;
+        let value: Value = serde_json::from_str(raw).unwrap();
+        let passages = passages_from_object(
+            value.as_object().unwrap(),
+            1,
+            Path::new("sources/000.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(passages.len(), 1);
+        assert_eq!(passages[0].passage_id, "p1");
+        assert_eq!(passages[0].licence, "CC-BY-4.0");
+        assert_eq!(passages[0].category, "biology");
+        assert!(passages[0].skip_reason.is_none());
+        assert!(local_miss_reason(&passages[0]).is_none());
+    }
+
+    #[test]
+    fn topic_miss_is_not_sent_to_the_model() {
+        let raw = r#"{"schema":"galion-cardgen-source/1","status":"miss","topic_id":"cell"}"#;
+        let value: Value = serde_json::from_str(raw).unwrap();
+        let passages = passages_from_object(
+            value.as_object().unwrap(),
+            2,
+            Path::new("sources/000.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(passages[0].passage_id, "cell");
+        assert_eq!(local_miss_reason(&passages[0]), Some("source_miss"));
     }
 
     #[test]

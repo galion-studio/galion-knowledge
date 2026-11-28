@@ -214,8 +214,9 @@ pub fn decide(_shard: &str, card_id: &str, passage: &Passage, draft_json: &str) 
         .map(|span| span.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    let title = clean_title(&draft.title, &support, &noted[0].text);
-    let summary = supported_text(&draft.summary, &support, &noted[0].text);
+    let claim_text = whole_sentences(&support);
+    let title = clean_title(&draft.title, &support, &claim_text);
+    let summary = supported_text(&draft.summary, &support, &claim_text);
     let note = provenance_note(passage, &noted);
     let sourced = usable_url(&passage.url);
     let (status, evidence, claim, sources) = if sourced {
@@ -507,25 +508,146 @@ fn card_ok(
 
 fn supported_text(proposed: &str, support: &str, fallback: &str) -> String {
     let proposed = squash(proposed);
-    if !proposed.is_empty() && !mentioned(&proposed) && numbers_supported(&proposed, support) {
-        return clip(&proposed, 400);
+    if claim_fits(&proposed, support) {
+        return proposed;
     }
-    clip(&squash(fallback), 400)
+    squash(fallback)
 }
 
 fn clean_title(proposed: &str, support: &str, fallback: &str) -> String {
     let proposed = squash(proposed);
-    if !proposed.is_empty() && !mentioned(&proposed) && numbers_supported(&proposed, support) {
-        return clip(&proposed, 140);
+    if claim_fits(&proposed, support) {
+        return proposed;
     }
     let fallback = squash(fallback);
-    let words: Vec<&str> = fallback.split_whitespace().take(12).collect();
-    let title = clip(&words.join(" "), 140);
-    if title.is_empty() {
+    if fallback.is_empty() {
         "Untitled draft".to_string()
     } else {
-        title
+        fallback
     }
+}
+
+/// A model sentence is kept only when every number and every topic word
+/// already occurs in the chosen sentences. Otherwise the claim is those
+/// sentences, whole, with no mid-sentence cut.
+fn claim_fits(proposed: &str, support: &str) -> bool {
+    !proposed.is_empty()
+        && !mentioned(proposed)
+        && numbers_supported(proposed, support)
+        && topic_words_supported(proposed, support)
+}
+
+fn whole_sentences(support: &str) -> String {
+    let parts = sentence_texts(support);
+    if parts.is_empty() {
+        squash(support)
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn sentence_texts(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (start, stop) in crate::passage::sentence_bounds(text) {
+        let sentence = text[start..stop].trim();
+        if !sentence.is_empty() {
+            out.push(squash(sentence));
+        }
+    }
+    out
+}
+
+fn topic_words_supported(text: &str, support: &str) -> bool {
+    let support = support.to_ascii_lowercase();
+    topic_words(text)
+        .into_iter()
+        .all(|word| support.contains(&word))
+}
+
+fn topic_words(text: &str) -> Vec<String> {
+    let mut word = String::new();
+    let mut out = Vec::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphabetic() {
+            word.push(ch.to_ascii_lowercase());
+            continue;
+        }
+        push_topic(&mut out, &word);
+        word.clear();
+    }
+    push_topic(&mut out, &word);
+    out
+}
+
+fn push_topic(out: &mut Vec<String>, word: &str) {
+    if word.len() >= 4 && !is_stopword(word) {
+        out.push(word.to_string());
+    }
+}
+
+fn is_stopword(word: &str) -> bool {
+    matches!(
+        word,
+        "about"
+            | "above"
+            | "after"
+            | "again"
+            | "against"
+            | "also"
+            | "among"
+            | "been"
+            | "before"
+            | "being"
+            | "below"
+            | "between"
+            | "both"
+            | "could"
+            | "does"
+            | "doing"
+            | "down"
+            | "during"
+            | "each"
+            | "else"
+            | "from"
+            | "have"
+            | "having"
+            | "here"
+            | "into"
+            | "just"
+            | "more"
+            | "most"
+            | "only"
+            | "onto"
+            | "other"
+            | "over"
+            | "same"
+            | "should"
+            | "some"
+            | "such"
+            | "than"
+            | "that"
+            | "their"
+            | "them"
+            | "then"
+            | "there"
+            | "these"
+            | "they"
+            | "this"
+            | "those"
+            | "through"
+            | "under"
+            | "until"
+            | "very"
+            | "were"
+            | "what"
+            | "when"
+            | "where"
+            | "which"
+            | "while"
+            | "with"
+            | "would"
+            | "your"
+    )
 }
 
 fn numbers_supported(text: &str, support: &str) -> bool {
@@ -592,14 +714,6 @@ fn squash(text: &str) -> String {
         out.pop();
     }
     out
-}
-
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let clipped: String = text.chars().take(max).collect();
-    format!("{clipped}…")
 }
 
 fn one_line(text: &str) -> String {
@@ -813,6 +927,37 @@ mod tests {
         };
         assert!(card.json.contains("\"claim_type\": \"interpretation\""));
         assert!(card.json.contains("\"contested_views\": []"));
+    }
+
+    #[test]
+    fn fallback_claim_is_the_whole_sentence_and_drops_foreign_topics() {
+        let sentence = format!(
+            "The sample bureau table for 2024 lists 42 stations and then continues {}until the row is finished.",
+            "with the same published count ".repeat(16)
+        );
+        assert!(sentence.chars().count() > 400);
+        let passage = prepare_passage(
+            "bureau-long".into(),
+            &sentence,
+            "Sample bureau table".into(),
+            "https://example.test/bureau".into(),
+            "Sample Bureau".into(),
+            "2024".into(),
+            "2026-11-28".into(),
+            "CC-BY-4.0".into(),
+            "measurement".into(),
+            "Sample Bureau".into(),
+            "official".into(),
+        );
+        let draft = r#"{"miss":false,"title":"carbon properties","summary":"The carbon properties are 42.","claim_type":"fact","quote_indexes":[0],"contested_views":[]}"#;
+        let Outcome::Card(card) = decide("000", "gen.000.bureau-long", &passage, draft) else {
+            panic!("expected a card");
+        };
+        let parsed: Value = serde_json::from_str(&card.json).unwrap();
+        assert_eq!(parsed["summary"].as_str(), Some(sentence.as_str()));
+        assert_eq!(parsed["title"].as_str(), Some(sentence.as_str()));
+        assert!(!card.json.contains('…'));
+        assert!(!card.json.contains("carbon"));
     }
 
     #[test]
