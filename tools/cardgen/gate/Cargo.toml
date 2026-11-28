@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Galion Labs
+
+[package]
+name = "cardgate"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Galion Labs"]
+description = "Truth gate for generated Knowledge V2 cards. Checks quotes, provenance, and NLI entailment."
+publish = false
+rust-version = "1.92"
+
+[[bin]]
+name = "cardgate"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jsonschema = { version = "0.61.2", default-features = false }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "cuda", "api-31"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
+toml = "0.8"
