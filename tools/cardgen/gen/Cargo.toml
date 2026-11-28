@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Galion Labs
+#
+# Standalone crate on purpose. The repository root Cargo.toml is the
+# horbm-memory face and is not a workspace. This file must not be added there.
+
+[package]
+name = "cardgen"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Galion Labs"]
+description = "Draft Knowledge V2 cards from local source passages on a llama.cpp CUDA server."
+publish = false
+rust-version = "1.83"
+
+[[bin]]
+name = "cardgen"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "=4.5.23", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
