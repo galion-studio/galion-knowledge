@@ -1,0 +1,141 @@
+# Thresholds for the NLI scores the model actually returns.
+# A card passes only when entailment is the unique top label and
+# its probability is at least min_entailment.
+min_entailment = 0.50
+moderate_entailment = 0.70
+strong_entailment = 0.90
+
+# Share of the claim's content words that must appear in the span
+# before the evidence label can be strong.
+strong_token_recall = 0.85
+
+# Near-duplicate wording against an existing card or an earlier pass.
+near_jaccard = 0.85
+title_jaccard = 0.90
+body_jaccard_with_title = 0.75
+
+# Wikipedia and hosts that republish it. Wikisource is not in this list.
+banned_suffixes = [
+  "wikipedia.org",
+  "wikipedia.com",
+  "wikimedia.org",
+  "wikidata.org",
+  "wikimediafoundation.org",
+  "wikiwand.com",
+  "wikiless.org",
+  "dbpedia.org",
+  "everipedia.org",
+  "thefullwiki.org",
+  "wiki2.org",
+]
+
+banned_host_substrings = ["wikipedia", "wikiwand", "wikiless", "dbpedia"]
+
+placeholder_suffixes = ["example.com", "example.org", "example.net", "localhost", "invalid"]
+
+official_suffixes = [".gov", ".mil", ".gov.uk", ".gov.au", ".gc.ca", ".gouv.fr"]
+
+opinion_phrases = [
+  "in my opinion",
+  "in our opinion",
+  "i believe",
+  "we believe",
+  "i think",
+  "in my view",
+  "in our view",
+]
+
+interpretation_phrases = [
+  "suggests",
+  "suggest",
+  "appears to",
+  "appears that",
+  "consistent with",
+  "we interpret",
+  "likely",
+  "probably",
+  "may be",
+  "might be",
+  "could be",
+  "hypothesis",
+  "hypothesized",
+]
+
+[ceilings]
+peer_reviewed = "strong"
+preprint = "strong"
+official = "strong"
+primary_text = "strong"
+dataset = "strong"
+scholarly_secondary = "moderate"
+house = "weak"
+news = "weak"
+other = "weak"
+
+# Longest matching suffix wins. A host that matches nothing is "other"
+# and cannot support evidence above weak. Add a row to raise a ceiling.
+# This list is the gate's own. It is not read from v2/tools/truth-gate.
+
+[[domain]]
+suffix = "doi.org"
+class = "peer_reviewed"
+
+[[domain]]
+suffix = "pmc.ncbi.nlm.nih.gov"
+class = "peer_reviewed"
+
+[[domain]]
+suffix = "pubmed.ncbi.nlm.nih.gov"
+class = "peer_reviewed"
+
+[[domain]]
+suffix = "ncbi.nlm.nih.gov"
+class = "official"
+
+[[domain]]
+suffix = "plos.org"
+class = "peer_reviewed"
+
+[[domain]]
+suffix = "arxiv.org"
+class = "preprint"
+
+[[domain]]
+suffix = "biorxiv.org"
+class = "preprint"
+
+[[domain]]
+suffix = "medrxiv.org"
+class = "preprint"
+
+[[domain]]
+suffix = "openstax.org"
+class = "scholarly_secondary"
+
+[[domain]]
+suffix = "gutenberg.org"
+class = "primary_text"
+
+[[domain]]
+suffix = "wikisource.org"
+class = "primary_text"
+
+[[domain]]
+suffix = "nasa.gov"
+class = "official"
+
+[[domain]]
+suffix = "who.int"
+class = "official"
+
+[[domain]]
+suffix = "un.org"
+class = "official"
+
+[[domain]]
+suffix = "europa.eu"
+class = "official"
+
+[[domain]]
+suffix = "plato.stanford.edu"
+class = "peer_reviewed"
