@@ -111,14 +111,16 @@ fn request_body(user: &str, schema: &Value, full_sampling: bool) -> Value {
         "model": "cardgen",
         "temperature": 0,
         "seed": 1,
-        "max_tokens": 512,
         "cache_prompt": true,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user}
         ],
+        "max_tokens": 256,
+        "json_schema": schema,
         "response_format": {
             "type": "json_schema",
+            "schema": schema,
             "json_schema": {
                 "name": "card_draft",
                 "strict": true,
@@ -306,6 +308,8 @@ mod tests {
         assert_eq!(body["repeat_penalty"], 1.0);
         assert_eq!(body["temperature"], 0);
         assert_eq!(body["response_format"]["type"], "json_schema");
+        assert_eq!(body["json_schema"]["type"], "object");
+        assert_eq!(body["response_format"]["schema"]["type"], "object");
         let plain = request_body("hello", &schema, false);
         assert!(plain.get("repeat_penalty").is_none());
     }

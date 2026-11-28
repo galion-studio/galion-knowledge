@@ -2,7 +2,7 @@
 
 Draft Knowledge V2 cards from source passages on the laptop GPU.
 
-The model is only allowed to pick sentence numbers. The quote text is copied from the passage. A claim that does not survive that check is a miss, and the miss line answers exactly `I don't know.` Provenance (URL, author, date, evidence) is taken from the source line. Evidence on a sourced draft stays `weak`, because one passage is not two independent sources.
+The model is only allowed to pick sentence numbers. llama-server constrains that reply with its JSON schema. The card JSON is built here. The quote text is copied from the passage. A claim that does not survive that check is a miss, and the miss line answers exactly `I don't know.` Provenance (URL, author, date, evidence) is taken from the source line. Evidence on a sourced draft stays `weak`, because one passage is not two independent sources.
 
 This crate is not a workspace member. The repository root `Cargo.toml` is left alone. Nothing in this tool binds a port unless you run `cardgen serve` or `cardgen generate --spawn`. Both bind `127.0.0.1` only. Ports `7881` and `7882` are refused. Cards are written under `$GALION_ROOT/knowledge-gen/shards/` (default `/mnt/g/galion/knowledge-gen/shards/`). Paths containing `v2/data/cards`, `v2/shards`, or `GALION_HORBM_KNOWLEDGE` are refused.
 

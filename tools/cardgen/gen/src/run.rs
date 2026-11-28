@@ -208,6 +208,7 @@ pub fn generate(opts: GenerateOpts) -> Result<()> {
     let basic = Arc::new(AtomicBool::new(false));
     let cards = Arc::new(AtomicUsize::new(0));
     let misses_n = Arc::new(AtomicUsize::new(0));
+    let draft_json_n = Arc::new(AtomicUsize::new(0));
     let server_failures = Arc::new(AtomicUsize::new(0));
     let write_failures = Arc::new(AtomicUsize::new(0));
     let acc = Arc::new(Mutex::new(Acc::default()));
@@ -223,6 +224,7 @@ pub fn generate(opts: GenerateOpts) -> Result<()> {
             let basic = Arc::clone(&basic);
             let cards = Arc::clone(&cards);
             let misses_n = Arc::clone(&misses_n);
+            let draft_json_n = Arc::clone(&draft_json_n);
             let server_failures = Arc::clone(&server_failures);
             let write_failures = Arc::clone(&write_failures);
             let acc = Arc::clone(&acc);
@@ -248,6 +250,7 @@ pub fn generate(opts: GenerateOpts) -> Result<()> {
                     &basic,
                     &cards,
                     &misses_n,
+                    &draft_json_n,
                     &server_failures,
                     &write_failures,
                     &acc,
@@ -285,9 +288,10 @@ pub fn generate(opts: GenerateOpts) -> Result<()> {
         .filter_map(|sample| sample.mem_used_mib)
         .collect();
     log.line(&format!(
-        "summary cards={} misses={} resumed={resumed} server_failures={} write_failures={}",
+        "summary cards={} misses={} draft_json={} resumed={resumed} server_failures={} write_failures={}",
         cards.load(Ordering::Relaxed),
         misses_n.load(Ordering::Relaxed),
+        draft_json_n.load(Ordering::Relaxed),
         server_failures.load(Ordering::Relaxed),
         write_failures.load(Ordering::Relaxed)
     ));
@@ -368,6 +372,7 @@ fn work_one(
     basic: &AtomicBool,
     cards: &AtomicUsize,
     misses_n: &AtomicUsize,
+    draft_json_n: &AtomicUsize,
     server_failures: &AtomicUsize,
     write_failures: &AtomicUsize,
     acc: &Mutex<Acc>,
@@ -401,8 +406,20 @@ fn work_one(
         }
     };
     remember(acc, &reply.timings);
-    let speed = format_stat(reply.timings.predicted_per_second);
-    match decide(&job.shard, &job.card_id, &job.passage, &reply.content) {
+    let mut speed = format_stat(reply.timings.predicted_per_second);
+    let mut outcome = decide(&job.shard, &job.card_id, &job.passage, &reply.content);
+    if is_draft_json(&outcome) {
+        log.line(&format!(
+            "draft_json_retry passage={}",
+            job.passage.passage_id
+        ));
+        if let Ok(second) = complete(port, &schema, &user, basic) {
+            remember(acc, &second.timings);
+            speed = format_stat(second.timings.predicted_per_second);
+            outcome = decide(&job.shard, &job.card_id, &job.passage, &second.content);
+        }
+    }
+    match outcome {
         Outcome::Card(card) => {
             let path = out.join(&job.shard).join(format!("{}.json", card.id));
             if write_atomic(&path, &card.json).is_err() {
@@ -422,12 +439,19 @@ fn work_one(
                 return;
             }
             misses_n.fetch_add(1, Ordering::Relaxed);
+            if reason == "draft_json" {
+                draft_json_n.fetch_add(1, Ordering::Relaxed);
+            }
             log.line(&format!(
                 "miss id={} passage={passage_id} reason={reason} predicted_per_second={speed}",
                 job.card_id
             ));
         }
     }
+}
+
+fn is_draft_json(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Miss { reason, .. } if reason == "draft_json")
 }
 
 fn complete(

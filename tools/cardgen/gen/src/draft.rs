@@ -7,7 +7,6 @@
 //! The model does not get to invent it. Evidence stays `weak` on a sourced
 //! machine draft: one passage is not two independent sources.
 
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::passage::{banned_host, usable_url, Passage, Slice};
@@ -46,33 +45,25 @@ const WORLD_CATEGORIES: &[&str] = &[
 const MENTION: &[&str] = &["wikipedia", "wikimedia", "wikidata", "wikiwand", "dbpedia"];
 
 pub const SYSTEM_PROMPT: &str = "\
-You extract one card from the numbered sentences in the user message. \
-You use only those sentences. quote_indexes are the numbers in brackets. \
-If no sentence supports a claim, set miss to true and quote_indexes to an empty array. \
-Do not add a number, a name, or a second side that is not in the chosen sentences.";
+Reply with one JSON object and nothing else. \
+The only keys are miss and quote_indexes. \
+quote_indexes are the bracket numbers of the sentences that support the claim. \
+Use only those sentences. \
+If none support a claim, set miss to true and quote_indexes to an empty array.";
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct Draft {
     miss: bool,
-    #[serde(default)]
     title: String,
-    #[serde(default)]
     summary: String,
-    #[serde(default)]
     claim_type: String,
-    #[serde(default)]
     quote_indexes: Vec<i64>,
-    #[serde(default)]
     contested_views: Vec<DraftView>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct DraftView {
-    #[serde(default)]
     label: String,
-    #[serde(default)]
     summary: String,
     quote_index: i64,
 }
@@ -112,38 +103,22 @@ fn field(out: &mut String, key: &str, value: &str) {
     out.push('\n');
 }
 
+/// Grammar sent to llama-server. The model only picks indexes.
+/// Title, summary, and the card JSON are built in Rust.
 pub fn draft_schema(max_index: i64) -> Value {
-    let index = json!({
-        "type": "integer",
-        "minimum": 0,
-        "maximum": max_index
-    });
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["miss", "title", "summary", "claim_type", "quote_indexes", "contested_views"],
+        "required": ["miss", "quote_indexes"],
         "properties": {
             "miss": {"type": "boolean"},
-            "title": {"type": "string"},
-            "summary": {"type": "string"},
-            "claim_type": {"enum": ["fact", "interpretation", "opinion", "contested"]},
             "quote_indexes": {
                 "type": "array",
                 "maxItems": 4,
-                "items": index
-            },
-            "contested_views": {
-                "type": "array",
-                "maxItems": 4,
                 "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["label", "summary", "quote_index"],
-                    "properties": {
-                        "label": {"type": "string"},
-                        "summary": {"type": "string"},
-                        "quote_index": index
-                    }
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": max_index
                 }
             }
         }
@@ -154,9 +129,9 @@ pub fn decide(_shard: &str, card_id: &str, passage: &Passage, draft_json: &str) 
     if banned_host(&passage.url) {
         return miss(passage, "banned_source");
     }
-    let draft: Draft = match serde_json::from_str(extract_json(draft_json)) {
-        Ok(draft) => draft,
-        Err(_) => return miss(passage, "draft_json"),
+    let draft = match parse_draft(draft_json) {
+        Some(draft) => draft,
+        None => return miss(passage, "draft_json"),
     };
     if draft.miss {
         return miss(passage, "model_miss");
@@ -798,6 +773,91 @@ fn date_ymd(text: &str) -> bool {
             .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
 }
 
+fn parse_draft(text: &str) -> Option<Draft> {
+    let text = strip_wrapped(text);
+    let value: Value = serde_json::from_str(extract_json(text)).ok()?;
+    let object = value.as_object()?;
+    let quote_indexes = indexes_from(object.get("quote_indexes"));
+    Some(Draft {
+        miss: bool_from(object.get("miss")),
+        title: string_from(object.get("title")),
+        summary: string_from(object.get("summary")),
+        claim_type: string_from(object.get("claim_type")),
+        quote_indexes,
+        contested_views: views_from(object.get("contested_views")),
+    })
+}
+
+fn bool_from(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(text)) => text.eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
+
+fn string_from(value: Option<&Value>) -> String {
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn indexes_from(value: Option<&Value>) -> Vec<i64> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    items.iter().filter_map(index_from).collect()
+}
+
+fn index_from(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_u64().map(|n| n as i64)),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn views_from(value: Option<&Value>) -> Vec<DraftView> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let object = item.as_object()?;
+            let quote_index = index_from(object.get("quote_index")?)?;
+            Some(DraftView {
+                label: string_from(object.get("label")),
+                summary: string_from(object.get("summary")),
+                quote_index,
+            })
+        })
+        .collect()
+}
+
+fn strip_wrapped(text: &str) -> &str {
+    let mut text = text.trim();
+    if let Some(rest) = text.find("</think>") {
+        text = text[rest + "</think>".len()..].trim();
+    }
+    if let Some(start) = text.find("```") {
+        let after = &text[start + 3..];
+        let after = after
+            .strip_prefix("json")
+            .or_else(|| after.strip_prefix("JSON"))
+            .unwrap_or(after)
+            .trim_start();
+        if let Some(end) = after.rfind("```") {
+            return after[..end].trim();
+        }
+    }
+    text
+}
+
 fn extract_json(text: &str) -> &str {
     let text = text.trim();
     let Some(start) = text.find('{') else {
@@ -850,7 +910,8 @@ mod tests {
             passage.candidates[0].start, passage.candidates[0].end
         )));
         assert!(card.json.contains(&passage.sha256));
-        assert!(!card.json.contains("99"));
+        let claim = title_and_summary(&card.json);
+        assert!(!claim.contains("99"));
         let parsed: Value = serde_json::from_str(&card.json).unwrap();
         assert_eq!(parsed["section"], "world");
         assert_eq!(parsed["said_by"], "Sample Bureau");
@@ -869,8 +930,9 @@ mod tests {
         let Outcome::Card(card) = decide("000", "gen.000.bureau-2024", &passage, drifted) else {
             panic!("a real index still makes a card");
         };
-        assert!(!card.json.contains("99"));
-        assert!(card.json.contains("42 stations"));
+        let claim = title_and_summary(&card.json);
+        assert!(!claim.contains("99"));
+        assert!(claim.contains("42 stations"));
     }
 
     #[test]
@@ -961,10 +1023,32 @@ mod tests {
     }
 
     #[test]
-    fn schema_max_index_matches_the_last_sentence() {
+    fn schema_asks_only_for_indexes() {
         let schema = draft_schema(3);
         assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(schema["required"][0], "miss");
+        assert_eq!(schema["required"][1], "quote_indexes");
         assert_eq!(schema["properties"]["quote_indexes"]["items"]["maximum"], 3);
-        assert_eq!(schema["properties"]["claim_type"]["enum"][0], "fact");
+        assert!(schema["properties"].get("title").is_none());
+        assert!(schema["properties"].get("contested_views").is_none());
+    }
+
+    #[test]
+    fn fenced_json_with_extra_keys_still_selects_the_sentence() {
+        let passage = sample();
+        let draft = "```json\n{\"miss\":false,\"quote_indexes\":[0],\"note\":\"ignore\"}\n```";
+        let Outcome::Card(card) = decide("000", "gen.000.bureau-2024", &passage, draft) else {
+            panic!("expected a card");
+        };
+        assert!(title_and_summary(&card.json).contains("42 stations"));
+    }
+
+    fn title_and_summary(card_json: &str) -> String {
+        let parsed: Value = serde_json::from_str(card_json).unwrap();
+        format!(
+            "{}\n{}",
+            parsed["title"].as_str().unwrap_or(""),
+            parsed["summary"].as_str().unwrap_or("")
+        )
     }
 }
