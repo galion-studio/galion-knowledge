@@ -5,27 +5,18 @@
 # One laptop command: C1 sources, then C2 GPU drafts, then C3 truth gate,
 # for each shard. Resume, progress, nvidia-smi samples, REPORT.md.
 #
-# Stage contract (C1 tools/cardgen/sources, C2 tools/cardgen/gen,
-# C3 tools/cardgen/gate). The command is invoked as:
+# Real stage commands (not a shared --root --shard for every binary):
 #
-#   <stage> --root ROOT --shard NNN
+#   cardgen-sources harvest --root ROOT --cards v2/data/cards --shard NNN
+#   cardgen generate --sources ROOT/sources --out ROOT/drafts --shard NNN --spawn --slots 8
+#   python3 convert.py convert ...   # bare card -> {card, claims, stored_sources, views}
+#   cardgate --drafts ROOT/envelopes/NNN --sources ROOT/stored \
+#     --schema v2/data/schema.json --existing v2/data/cards --existing v2/shards \
+#     --out ROOT/gate/NNN --model ROOT/models/nli --batch-size 64 --shard-size 100
 #
-# and these variables are exported:
-#
-#   CARDGEN_ROOT CARDGEN_REPO CARDGEN_SHARD
-#   CARDGEN_SOURCES          sources/NNN.jsonl          (C1 writes, C2 reads)
-#   CARDGEN_DRAFTS           drafts/NNN/                (C2 writes, C3 reads)
-#   CARDGEN_SHARD_DIR        shards/NNN/                (C3 writes passed cards)
-#   CARDGEN_REJECTS          rejects/NNN/               (C3 writes reasons)
-#   CARDGEN_METRICS          metrics/                   (C2: NNN-c2.json, C3: NNN-c3.json)
-#   CARDGEN_SCHEMA           v2/data/schema.json
-#   CARDGEN_CATALOG          v2/data/catalog.json
-#   CARDGEN_EXISTING_CARDS   v2/data/cards              READ ONLY
-#
-# C2 metrics JSON may include "tokens_per_sec" (number). If the key is
-# absent the report says not measured. C3 metrics JSON may include
-# "passed", "rejected", and "reasons": {"code": count}.
-# Exit 0 from a stage means that shard's stage is done.
+# Shard ids are 001-042, matching C1's plan. C3 writes gate/NNN/shards/*.json
+# and gate/NNN/rejects/*.json. PASS needs every stage done and a pass rate
+# at or above --min-pass-rate (default 0.5). Below that is WARN.
 #
 # This script does not listen. It does not write the live card pack.
 
@@ -34,9 +25,10 @@ set -euo pipefail
 RUN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$RUN_DIR/../../.." && pwd)
 REPORT_PY="$RUN_DIR/report.py"
+CONVERT_PY="$RUN_DIR/convert.py"
 
 ROOT="${GALION_KNOWLEDGE_GEN:-/mnt/g/galion/knowledge-gen}"
-FROM=0
+FROM=1
 SHARDS_N=42
 TO=""
 ONLY=""
@@ -44,20 +36,28 @@ FORCE=0
 DRY=0
 REPORT_ONLY=0
 STOP_ON_FAIL=0
+NO_FETCH=0
+MIN_RATE="${CARDGEN_MIN_PASS_RATE:-0.5}"
+SLOTS="${CARDGEN_SLOTS:-8}"
+BATCH="${CARDGEN_BATCH_SIZE:-64}"
+SHARD_SIZE="${CARDGEN_SHARD_SIZE:-100}"
 
 usage() {
   cat <<'EOF'
 usage: run.sh [--root DIR] [--from N] [--to N] [--shards N] [--shard N]
-              [--force] [--dry-run] [--report-only] [--stop-on-fail]
+              [--min-pass-rate 0.5] [--slots 8] [--batch-size 64] [--shard-size 100]
+              [--force] [--dry-run] [--report-only] [--stop-on-fail] [--no-fetch]
 
-Writes cards only under ROOT (default /mnt/g/galion/knowledge-gen, or
-GALION_KNOWLEDGE_GEN). Never writes v2/data/cards or GALION_HORBM_KNOWLEDGE.
+Shard ids are 001 through 042. Cards are written only under ROOT
+(default /mnt/g/galion/knowledge-gen, or GALION_KNOWLEDGE_GEN).
+Never writes v2/data/cards, v2/shards, or GALION_HORBM_KNOWLEDGE.
 
 Exit codes:
-  0  every selected shard finished c1, c2, and c3
-  1  one or more shards failed, or a shipped fetch script failed
+  0  PASS: every selected shard finished, and the pass rate is at least the minimum
+  1  FAIL: a stage failed, or a fetch script failed
   2  usage, protected path, missing stage command, or restrictive model id
   3  interrupted; a partial REPORT.md was still written when the root was safe
+  4  WARN: stages finished and the pass rate is below the minimum
 EOF
 }
 
@@ -68,10 +68,15 @@ while [[ $# -gt 0 ]]; do
     --to) TO=${2:?--to needs a number}; shift 2 ;;
     --shards) SHARDS_N=${2:?--shards needs a number}; shift 2 ;;
     --shard) ONLY=${2:?--shard needs a number}; shift 2 ;;
+    --min-pass-rate) MIN_RATE=${2:?--min-pass-rate needs a number}; shift 2 ;;
+    --slots) SLOTS=${2:?--slots needs a number}; shift 2 ;;
+    --batch-size) BATCH=${2:?--batch-size needs a number}; shift 2 ;;
+    --shard-size) SHARD_SIZE=${2:?--shard-size needs a number}; shift 2 ;;
     --force) FORCE=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --report-only) REPORT_ONLY=1; shift ;;
     --stop-on-fail) STOP_ON_FAIL=1; shift ;;
+    --no-fetch) NO_FETCH=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -95,6 +100,10 @@ else
 fi
 if [[ "$TO" -lt "$FROM" ]]; then
   echo "--to is before --from" >&2
+  exit 2
+fi
+if [[ "$FROM" -lt 1 ]]; then
+  echo "shard ids are 001-042; --from ${FROM} is below 001" >&2
   exit 2
 fi
 
@@ -152,54 +161,72 @@ refuse_restrictive_model() {
   esac
 }
 
-declare -a STAGE_CMD
-resolve_stage() {
-  local env_name="$1"
-  local dir="$2"
-  shift 2
+declare -a STAGE_CMD STAGE_ARGS
+
+release_or_cargo() {
+  local dir="$1" bin_name="$2"
+  local built="$dir/target/release/$bin_name"
   STAGE_CMD=()
-  local override="${!env_name-}"
-  if [[ -n "$override" ]]; then
-    if [[ -e "$override" ]] || command -v "$override" >/dev/null 2>&1; then
-      STAGE_CMD=("$override")
-      return 0
+  if [[ -n "${3:-}" ]]; then
+    local override="${!3-}"
+    if [[ -n "$override" ]]; then
+      if [[ -e "$override" ]] || command -v "$override" >/dev/null 2>&1; then
+        STAGE_CMD=("$override")
+        return 0
+      fi
+      echo "missing $3=$override" >&2
+      return 2
     fi
-    echo "missing $env_name=$override" >&2
-    return 2
   fi
-  if [[ -f "$dir/run.sh" ]]; then
-    STAGE_CMD=(bash "$dir/run.sh")
+  if [[ -x "$built" ]]; then
+    STAGE_CMD=("$built")
     return 0
   fi
-  local name
-  for name in "$@"; do
-    if [[ "$name" == *.py && -f "$dir/$name" ]]; then
-      STAGE_CMD=(python3 "$dir/$name")
-      return 0
-    fi
-    if [[ -f "$dir/$name" && -x "$dir/$name" ]]; then
-      STAGE_CMD=("$dir/$name")
-      return 0
-    fi
-  done
   if [[ -f "$dir/Cargo.toml" ]]; then
     STAGE_CMD=(cargo run --release --manifest-path "$dir/Cargo.toml" --)
     return 0
   fi
-  if [[ -f "$dir/main.py" ]]; then
-    STAGE_CMD=(python3 "$dir/main.py")
-    return 0
-  fi
-  echo "missing stage command in $dir" >&2
+  echo "missing $bin_name in $dir" >&2
   return 2
 }
 
-show_cmd() {
+prepare_stage() {
+  local stage="$1" shard="$2"
+  local cards="$REPO/v2/data/cards"
+  local model="${CARDGEN_NLI_MODEL:-$ROOT/models/nli}"
+  STAGE_ARGS=()
+  case "$stage" in
+    c1)
+      release_or_cargo "$REPO/tools/cardgen/sources" cardgen-sources CARDGEN_C1 || return 2
+      STAGE_ARGS=(harvest --root "$ROOT" --cards "$cards" --shard "$shard")
+      ;;
+    c2)
+      release_or_cargo "$REPO/tools/cardgen/gen" cardgen CARDGEN_C2 || return 2
+      STAGE_ARGS=(generate --sources "$ROOT/sources" --out "$ROOT/drafts" --shard "$shard" --spawn --slots "$SLOTS")
+      ;;
+    convert)
+      STAGE_CMD=(python3 "$CONVERT_PY" convert)
+      STAGE_ARGS=(--shard "$shard" --sources "$ROOT/sources/$shard.jsonl" --cards "$ROOT/drafts/$shard" --stored-root "$ROOT/stored" --out "$ROOT/envelopes/$shard" --repo "$REPO")
+      ;;
+    c3)
+      release_or_cargo "$REPO/tools/cardgen/gate" cardgate CARDGEN_C3 || return 2
+      STAGE_ARGS=(--drafts "$ROOT/envelopes/$shard" --sources "$ROOT/stored" --schema "$REPO/v2/data/schema.json" --existing "$cards" --out "$ROOT/gate/$shard" --model "$model" --batch-size "$BATCH" --shard-size "$SHARD_SIZE")
+      if [[ -d "$REPO/v2/shards" ]]; then
+        STAGE_ARGS+=(--existing "$REPO/v2/shards")
+      fi
+      ;;
+    *)
+      echo "unknown stage $stage" >&2
+      return 2
+      ;;
+  esac
+}
+
+show_stage() {
   local part
-  for part in "${STAGE_CMD[@]}"; do
+  for part in "${STAGE_CMD[@]}" "${STAGE_ARGS[@]}"; do
     printf '%q ' "$part"
   done
-  printf '%q ' --root "$ROOT" --shard "$1"
   printf '\n'
 }
 
@@ -207,13 +234,14 @@ if [[ "$DRY" -eq 1 ]]; then
   echo "root=$ROOT"
   echo "repo=$REPO"
   echo "shards=$(pad "$FROM")..$(pad "$TO")"
-  resolve_stage CARDGEN_C1 "$REPO/tools/cardgen/sources" harvest.py sources.py cardgen-sources || exit 2
-  printf 'c1: '; show_cmd "$(pad "$FROM")"
-  resolve_stage CARDGEN_C2 "$REPO/tools/cardgen/gen" generate.py gen.py cardgen-gen || exit 2
-  printf 'c2: '; show_cmd "$(pad "$FROM")"
-  resolve_stage CARDGEN_C3 "$REPO/tools/cardgen/gate" gate.py check.py cardgen-gate || exit 2
-  printf 'c3: '; show_cmd "$(pad "$FROM")"
-  echo "dry-run: stages resolve. This is not a card pass."
+  echo "min_pass_rate=$MIN_RATE"
+  shard=$(pad "$FROM")
+  for stage in c1 c2 convert c3; do
+    prepare_stage "$stage" "$shard" || exit 2
+    printf '%s: ' "$stage"
+    show_stage
+  done
+  echo "dry-run: commands resolve. This is not a card pass."
   exit 0
 fi
 
@@ -222,31 +250,43 @@ if [[ "$REPORT_ONLY" -eq 1 ]]; then
     echo "report root is missing: $ROOT" >&2
     exit 2
   fi
-  python3 "$REPORT_PY" write --root "$ROOT" --repo "$REPO" --from "$FROM" --to "$TO" --out "$ROOT/REPORT.md"
+  python3 "$REPORT_PY" write --root "$ROOT" --repo "$REPO" --from "$FROM" --to "$TO" --out "$ROOT/REPORT.md" --min-pass-rate "$MIN_RATE"
   exit $?
 fi
 
 refuse_restrictive_model
 
-mkdir -p "$ROOT/sources" "$ROOT/drafts" "$ROOT/shards" "$ROOT/rejects" \
+mkdir -p "$ROOT/sources" "$ROOT/drafts" "$ROOT/envelopes" "$ROOT/stored" "$ROOT/gate" \
   "$ROOT/metrics" "$ROOT/state" "$ROOT/telemetry" "$ROOT/log"
 
 run_fetch() {
   local dir="$REPO/tools/cardgen/gen"
-  if [[ -f "$dir/fetch.sh" ]]; then
-    echo "fetch: $dir/fetch.sh" >&2
-    bash "$dir/fetch.sh"
-  elif [[ -f "$dir/fetch.py" ]]; then
-    echo "fetch: $dir/fetch.py" >&2
-    python3 "$dir/fetch.py"
-  else
-    echo "fetch: no tools/cardgen/gen/fetch.sh yet; continuing" >&2
+  local script
+  for script in fetch-model.sh fetch-llama.sh; do
+    if [[ ! -f "$dir/$script" ]]; then
+      echo "fetch: $dir/$script is not in this clone" >&2
+      return 2
+    fi
+    echo "fetch: $script" >&2
+    bash "$dir/$script" || return $?
+  done
+  local nli="${CARDGEN_NLI_MODEL:-$ROOT/models/nli}"
+  local nli_script="$REPO/tools/cardgen/gate/fetch-nli.sh"
+  if [[ -f "$nli_script" && ! -f "$nli/model.onnx" ]]; then
+    echo "fetch: fetch-nli.sh" >&2
+    bash "$nli_script" || return $?
   fi
 }
 
-if ! run_fetch; then
-  echo "fetch failed" >&2
-  exit 1
+if [[ "$NO_FETCH" -eq 0 ]]; then
+  fetch_rc=0
+  run_fetch || fetch_rc=$?
+  if [[ "$fetch_rc" -ne 0 ]]; then
+    echo "fetch failed" >&2
+    exit "$fetch_rc"
+  fi
+else
+  echo "fetch: skipped (--no-fetch)" >&2
 fi
 refuse_restrictive_model
 
@@ -290,8 +330,9 @@ artifact_ok() {
   local shard="$1" stage="$2"
   case "$stage" in
     c1) [[ -s "$ROOT/sources/$shard.jsonl" ]] ;;
-    c2) [[ -s "$ROOT/metrics/$shard-c2.json" ]] || compgen -G "$ROOT/drafts/$shard/*.json" >/dev/null ;;
-    c3) [[ -s "$ROOT/metrics/$shard-c3.json" ]] || compgen -G "$ROOT/shards/$shard/*.json" >/dev/null || [[ -s "$ROOT/rejects/$shard.jsonl" ]] ;;
+    c2) compgen -G "$ROOT/drafts/$shard/*.json" >/dev/null || [[ -s "$ROOT/drafts/$shard/misses.jsonl" ]] ;;
+    convert) compgen -G "$ROOT/envelopes/$shard/*.json" >/dev/null || [[ -f "$ROOT/envelopes/$shard/.empty" ]] ;;
+    c3) [[ -s "$ROOT/gate/$shard/gate-report.jsonl" || -f "$ROOT/gate/$shard/NO-DRAFTS" ]] ;;
     *) return 1 ;;
   esac
 }
@@ -334,7 +375,7 @@ prefetch_pid=""
 interrupted=0
 
 write_report() {
-  python3 "$REPORT_PY" write --root "$ROOT" --repo "$REPO" --from "$FROM" --to "$TO" --out "$ROOT/REPORT.md" || true
+  python3 "$REPORT_PY" write --root "$ROOT" --repo "$REPO" --from "$FROM" --to "$TO" --out "$ROOT/REPORT.md" --min-pass-rate "$MIN_RATE" || true
 }
 
 on_stop() {
@@ -365,11 +406,35 @@ export_shard() {
   mkdir -p "$CARDGEN_DRAFTS" "$CARDGEN_SHARD_DIR" "$CARDGEN_REJECTS"
 }
 
+clear_gate_out() {
+  local shard="$1"
+  local dest="$ROOT/gate/$shard"
+  case "$dest" in
+    "$ROOT"/gate/[0-9][0-9][0-9]) rm -rf "$dest" ;;
+    *)
+      echo "refusing to remove $dest" >&2
+      return 2
+      ;;
+  esac
+}
+
 run_stage_once() {
   local stage="$1" shard="$2"
   local log="$ROOT/log/$shard-$stage.log"
   local csv="$ROOT/telemetry/$shard-$stage.csv"
+  prepare_stage "$stage" "$shard" || return $?
   export_shard "$shard"
+  if [[ "$stage" == "c3" ]]; then
+    if ! compgen -G "$ROOT/envelopes/$shard/*.json" >/dev/null; then
+      mkdir -p "$ROOT/gate/$shard"
+      printf 'no drafts\n' >"$ROOT/gate/$shard/NO-DRAFTS"
+      python3 "$REPORT_PY" state-set --root "$ROOT" --shard "$shard" --stage "$stage" \
+        --status done --exit 0 --wall 0 --note "no drafts"
+      progress "shard=$shard stage=c3 status=done exit=0 wall_s=0 note=no-drafts"
+      return 0
+    fi
+    clear_gate_out "$shard" || return $?
+  fi
   python3 "$REPORT_PY" state-set --root "$ROOT" --shard "$shard" --stage "$stage" --status running --exit -1
   local start end wall rc
   start=$(now_ms)
@@ -377,7 +442,7 @@ run_stage_once() {
   if [[ "$stage" == "c2" || "$stage" == "c3" ]]; then
     # Log the stage directly. A pipe here would make $! the pipe, not the stage,
     # and an interrupt would leave the GPU process running.
-    "${STAGE_CMD[@]}" --root "$ROOT" --shard "$shard" >>"$log" 2>&1 &
+    "${STAGE_CMD[@]}" "${STAGE_ARGS[@]}" >>"$log" 2>&1 &
     stage_pid=$!
     sample_gpu "$csv" "$stage_pid" &
     sampler_pid=$!
@@ -387,7 +452,7 @@ run_stage_once() {
     wait "$sampler_pid" 2>/dev/null || true
     sampler_pid=""
   else
-    "${STAGE_CMD[@]}" --root "$ROOT" --shard "$shard" >>"$log" 2>&1 || rc=$?
+    "${STAGE_CMD[@]}" "${STAGE_ARGS[@]}" >>"$log" 2>&1 || rc=$?
   fi
   end=$(now_ms)
   wall=$(awk -v a="$start" -v b="$end" 'BEGIN{printf "%.3f", (b-a)/1000}')
@@ -428,19 +493,10 @@ run_stage() {
   return "$rc"
 }
 
-resolve_for() {
-  case "$1" in
-    c1) resolve_stage CARDGEN_C1 "$REPO/tools/cardgen/sources" harvest.py sources.py cardgen-sources ;;
-    c2) resolve_stage CARDGEN_C2 "$REPO/tools/cardgen/gen" generate.py gen.py cardgen-gen ;;
-    c3) resolve_stage CARDGEN_C3 "$REPO/tools/cardgen/gate" gate.py check.py cardgen-gate ;;
-    *) return 2 ;;
-  esac
-}
-
 # Fail before any shard if a stage command is not on disk.
-resolve_for c1
-resolve_for c2
-resolve_for c3
+prepare_stage c1 "$(pad "$FROM")"
+prepare_stage c2 "$(pad "$FROM")"
+prepare_stage c3 "$(pad "$FROM")"
 
 SHARD_LIST=()
 n=$FROM
@@ -455,7 +511,6 @@ prefetch_next() {
   if stage_satisfied "$shard" c1 && artifact_ok "$shard" c1; then
     return 0
   fi
-  resolve_for c1
   (
     run_stage c1 "$shard"
   ) &
@@ -474,7 +529,6 @@ for shard in "${SHARD_LIST[@]}"; do
   if stage_satisfied "$shard" c1 && artifact_ok "$shard" c1; then
     progress "shard=$shard stage=c1 status=skip"
   else
-    resolve_for c1
     if ! run_stage c1 "$shard"; then
       any_failed=1
       progress "shard=$shard stage=c1 status=stop-shard"
@@ -493,7 +547,6 @@ for shard in "${SHARD_LIST[@]}"; do
   if stage_satisfied "$shard" c2 && artifact_ok "$shard" c2; then
     progress "shard=$shard stage=c2 status=skip"
   else
-    resolve_for c2
     if ! run_stage c2 "$shard"; then
       any_failed=1
       progress "shard=$shard stage=c2 status=stop-shard"
@@ -504,10 +557,22 @@ for shard in "${SHARD_LIST[@]}"; do
     fi
   fi
 
+  if stage_satisfied "$shard" convert && artifact_ok "$shard" convert; then
+    progress "shard=$shard stage=convert status=skip"
+  else
+    if ! run_stage convert "$shard"; then
+      any_failed=1
+      progress "shard=$shard stage=convert status=stop-shard"
+      if [[ "$STOP_ON_FAIL" -eq 1 ]]; then
+        break
+      fi
+      continue
+    fi
+  fi
+
   if stage_satisfied "$shard" c3 && artifact_ok "$shard" c3; then
     progress "shard=$shard stage=c3 status=skip"
   else
-    resolve_for c3
     if ! run_stage c3 "$shard"; then
       any_failed=1
       progress "shard=$shard stage=c3 status=stop-shard"
@@ -525,7 +590,7 @@ if [[ -n "${prefetch_pid}" ]]; then
 fi
 
 set +e
-python3 "$REPORT_PY" write --root "$ROOT" --repo "$REPO" --from "$FROM" --to "$TO" --out "$ROOT/REPORT.md"
+python3 "$REPORT_PY" write --root "$ROOT" --repo "$REPO" --from "$FROM" --to "$TO" --out "$ROOT/REPORT.md" --min-pass-rate "$MIN_RATE"
 report_rc=$?
 set -e
 progress "report=$ROOT/REPORT.md report_exit=$report_rc"

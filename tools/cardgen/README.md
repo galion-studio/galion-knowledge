@@ -7,9 +7,9 @@ The work is split on purpose:
 | Part | Directory | Role |
 | --- | --- | --- |
 | C1 | `tools/cardgen/sources/` | Topic plan and source passages. Writes `sources/NNN.jsonl`. |
-| C2 | `tools/cardgen/gen/` | GPU drafts from those passages. Writes `drafts/NNN/` and `metrics/NNN-c2.json`. |
-| C3 | `tools/cardgen/gate/` | Checks the quote, the licence, the schema, and entailment. Writes passed cards to `shards/NNN/` and reasons to `rejects/`. |
-| C4 | `tools/cardgen/run/` | Runs C1, then C2, then C3, per shard. Resume, progress, GPU samples, report, read-only loader. |
+| C2 | `tools/cardgen/gen/` | GPU drafts. Bare cards in `drafts/NNN/`, span offsets in the source note. |
+| C3 | `tools/cardgen/gate/` | Checks the quote, the licence, the schema, and entailment. Writes `gate/NNN/shards/` and `gate/NNN/rejects/*.json`. |
+| C4 | `tools/cardgen/run/` | Runs C1, C2, the envelope converter, then C3. Resume, progress, GPU samples, report, read-only loader. |
 
 C1 fetches the next shard while C2 and C3 use the GPU on the current one. C2 and C3 stay one shard at a time so they do not fight over the RTX 4060.
 
@@ -43,22 +43,37 @@ bash tools/cardgen/run/run.sh --report-only      # rewrite REPORT.md from files 
 
 `--root` defaults to `/mnt/g/galion/knowledge-gen`, or `GALION_KNOWLEDGE_GEN` when that is set. The script refuses a root inside this git repo, inside `v2/data/cards`, or inside `GALION_HORBM_KNOWLEDGE`.
 
+Shard ids are `001` through `042`. That is C1's plan. `--from 0` is rejected.
+
+```bash
+bash tools/cardgen/run/run.sh --min-pass-rate 0.5 --slots 8 --batch-size 64 --shard-size 100
+bash tools/cardgen/run/run.sh --no-fetch    # weights already on G:
+```
+
 ## What a pass is
 
 `bash tools/cardgen/run/run.sh` exits 0, and `/mnt/g/galion/knowledge-gen/REPORT.md` says `result: PASS`.
 
-That means every requested shard has c1, c2, and c3 recorded as done. Passed and rejected counts are the card files and the reject records on disk. `tokens/s` is copied from `metrics/NNN-c2.json` when C2 wrote `tokens_per_sec`. GPU percent, memory, and power are reduced from `nvidia-smi` samples taken during c2 and c3. Wall time is the sum of the three stage clocks. If a figure was not written, the report says **not measured**.
+PASS needs both of these:
 
-`--dry-run` exiting 0 only means the three stage commands were found. It is not a card pass.
+- c1, c2, convert, and c3 are done for every requested shard (no stage error, nothing still pending).
+- passed / (passed + rejected) is at least `--min-pass-rate` (default 0.5, also `CARDGEN_MIN_PASS_RATE`).
+
+A finished run under that rate is `result: WARN` and exit 4. Nine rejects out of eleven drafts is WARN, not PASS. A stage error is `result: FAIL` and exit 1.
+
+Passed cards are the JSON files under `gate/<shard>/shards/`. Rejects are `gate/<shard>/rejects/*.json`, and each reason object’s `code` is counted. `tokens/s` is the `predicted_tokens_per_s_mean` line C2 prints. GPU percent is the `nvidia-smi` samples taken during c2 and c3, or that same C2 log line when no sample was stored. Wall time is the sum of the stage clocks. If a figure was not written, the report says **not measured**.
+
+`--dry-run` exiting 0 only means the four commands were found. It is not a card pass.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Every selected shard finished c1, c2, and c3. |
-| 1 | One or more shards failed, or a fetch script that C2 shipped returned non-zero. `REPORT.md` is still written. |
+| 0 | PASS. Every selected shard finished, and the pass rate is at least the minimum. |
+| 1 | FAIL. A stage or a fetch script failed. `REPORT.md` is still written. |
 | 2 | Bad arguments, root is a protected path, a stage command is missing, or `CARDGEN_MODEL` names restrictive weights (Qwen2.5-3B / Qwen Research License). |
 | 3 | Interrupted. The stage process is stopped. A partial `REPORT.md` is written when the root was safe. |
+| 4 | WARN. Stages finished and the pass rate is below the minimum, or nothing was judged. |
 
 `node tools/cardgen/run/shards-hook.js check` exits 0 when `GALION_KNOWLEDGE_SHARDS` points at a readable folder that is not the live pack, 1 when that folder is missing, and 2 when the variable is unset or the path is protected.
 
@@ -68,44 +83,57 @@ That means every requested shard has c1, c2, and c3 recorded as done. Passed and
 
 ```text
 /mnt/g/galion/knowledge-gen/
-  sources/000.jsonl          C1 passages (text, url, licence, date, author)
-  drafts/000/*.json          C2 drafts
-  shards/000/*.json          C3 passed cards
-  rejects/000.jsonl          C3 reasons, one JSON object per line
-  metrics/000-c2.json        optional tokens_per_sec
-  metrics/000-c3.json        optional passed, rejected, reasons
-  telemetry/000-c2.csv       nvidia-smi samples, or the words "not measured"
-  state/000.json             resume
-  log/progress.log
-  view/                      symlinks created by the loader, not a second copy
+  sources/001.jsonl                 C1. Licence sits on passages[].licence
+  drafts/001/*.json                 C2 bare cards. Span offsets are in sources[].note
+  envelopes/001/*.json              converter output for C3
+  stored/001/*.txt                  passage text the offsets index, sha256 of those bytes
+  gate/001/shards/NNN/*.json        C3 passed cards
+  gate/001/rejects/*.json           C3 reasons ({"reasons":[{"code":"..."}]})
+  gate/001/gate-report.jsonl
+  telemetry/001-c2.csv              nvidia-smi samples, or the words "not measured"
+  state/001.json                    resume
+  log/001-c2.log                    C2's predicted_tokens_per_s_mean line
+  view/                             symlinks created by the loader
   REPORT.md
 ```
 
-Shard ids are three digits, `000` through `041` (42 shards).
+Shard ids are three digits, `001` through `042`.
 
 ## Stage contract
 
-Each stage is started as:
+The runner calls each tool with that tool's flags. A release binary is used when `target/release/` already has it. Otherwise `cargo run --release --manifest-path <crate> --` is used. `CARDGEN_C1`, `CARDGEN_C2`, and `CARDGEN_C3` may name the binary.
 
 ```text
-<command> --root /mnt/g/galion/knowledge-gen --shard 000
+cardgen-sources harvest --root ROOT --cards v2/data/cards --shard 001
+
+cardgen generate --sources ROOT/sources --out ROOT/drafts --shard 001 --spawn --slots 8
+
+python3 tools/cardgen/run/convert.py convert \
+  --shard 001 \
+  --sources ROOT/sources/001.jsonl \
+  --cards ROOT/drafts/001 \
+  --stored-root ROOT/stored \
+  --out ROOT/envelopes/001
+
+cardgate \
+  --drafts ROOT/envelopes/001 \
+  --sources ROOT/stored \
+  --schema v2/data/schema.json \
+  --existing v2/data/cards \
+  --existing v2/shards \
+  --out ROOT/gate/001 \
+  --model ROOT/models/nli \
+  --batch-size 64 \
+  --shard-size 100
 ```
 
-The same paths are exported as `CARDGEN_ROOT`, `CARDGEN_SHARD`, `CARDGEN_SOURCES`, `CARDGEN_DRAFTS`, `CARDGEN_SHARD_DIR`, `CARDGEN_REJECTS`, `CARDGEN_METRICS`, `CARDGEN_SCHEMA`, `CARDGEN_CATALOG`, and `CARDGEN_EXISTING_CARDS`. The existing-cards path is the live pack and is read only. `CARDGEN_READONLY_EXISTING=1`.
+C2 writes a bare card. The quote's UTF-8 offsets are `span=START-END` in `sources[].note`, into the passage prefix C2 hashed. `convert.py` writes that prefix to `stored/` and the `{card, claims, stored_sources, views}` file C3 requires. C3 will not start into an `--out` that already contains `shards/` or `rejects/`, so each shard gets a fresh `gate/NNN/`.
 
-Command lookup, first match:
+Before the shards, the runner calls `tools/cardgen/gen/fetch-model.sh` and `tools/cardgen/gen/fetch-llama.sh`. It does not look for `fetch.sh`. `fetch-nli.sh` runs when the NLI model file is not already under `ROOT/models/nli`. `--no-fetch` skips all three. `--with-cudart` is not passed. Weights stay on `G:`.
 
-1. `CARDGEN_C1`, `CARDGEN_C2`, or `CARDGEN_C3` if set (an executable path, or a name on `PATH`).
-2. `run.sh` in that stage directory.
-3. `harvest.py` / `sources.py` (C1), `generate.py` / `gen.py` (C2), `gate.py` / `check.py` (C3).
-4. `Cargo.toml`, via `cargo run --release --manifest-path ... --`.
-5. `main.py`.
+If `CARDGEN_MODEL` or the first line of `tools/cardgen/gen/MODEL` names Qwen2.5-3B, `qwen-research`, or a non-commercial licence, the runner exits 2. See [CREDITS.md](../../CREDITS.md).
 
-C2 should write `metrics/NNN-c2.json` with a numeric `tokens_per_sec` when it measured one. C3 should write `metrics/NNN-c3.json` and `rejects/NNN.jsonl` objects `{"id","reason"}`. A stage that exits 0 without its output file is recorded as failed and is retried once.
-
-If `tools/cardgen/gen/fetch.sh` or `fetch.py` exists, the runner calls it once before the shards. Weights belong on `G:`, not in git. If `CARDGEN_MODEL` or the first line of `tools/cardgen/gen/MODEL` names Qwen2.5-3B, `qwen-research`, or a non-commercial licence, the runner exits 2 and starts no shard. See [CREDITS.md](../../CREDITS.md).
-
-After C1, a source line whose `licence` or `license` string is non-commercial or CC-BY-NC fails that shard. A JSONL that is not JSON is reported as not measured, not as a pass.
+After C1, a passage whose `licence` is non-commercial or CC-BY-NC fails that shard. The licence is read from `passages[]`, which is where C1 writes it. A JSONL that is not JSON is reported as not measured.
 
 Resume skips a stage whose state is `done` and whose output file is still there. `--force` runs it again. A stage left `running` or `failed` is run again. One retry follows a non-zero exit other than 2 or 127.
 
@@ -126,7 +154,7 @@ node tools/cardgen/run/shards-hook.js view
 node tools/cardgen/run/shards-hook.js plan
 ```
 
-`check` prints the card count. `view` writes symlinks under `/mnt/g/galion/knowledge-gen/view/` and does not copy card bytes. `plan` prints a `horbm-memory` import into `/mnt/g/galion/knowledge-gen/horbm-index`.
+`check` prints the card count. Point the variable at `/mnt/g/galion/knowledge-gen/gate` (it keeps files under a `shards` directory and skips `rejects` and `drafts`) or at one C3 `shards` directory. `view` writes symlinks under `/mnt/g/galion/knowledge-gen/view/` and does not copy card bytes. `plan` prints a `horbm-memory` import into `/mnt/g/galion/knowledge-gen/horbm-index`.
 
 `horbm-memory import` archives every card that is not in the imported set. Pointing it at the live knowledge directory would archive the live pack. `plan` exits 2 if the index path is `GALION_HORBM_KNOWLEDGE` or anywhere inside this repo. Run the printed command only after `view`.
 
@@ -150,23 +178,31 @@ REPO=/mnt/g/galion/knowledge
 cd "$REPO"
 
 # fetch — weights onto G:, never into git.
-# exit 0: fetch.sh finished. exit 1: it failed.
-# If the file is not there yet, C2 has not shipped it; the full run below
-# calls it automatically once it exists.
-if [[ -f tools/cardgen/gen/fetch.sh ]]; then
-  bash tools/cardgen/gen/fetch.sh
-  echo "fetch exit=$?"
-else
-  echo "fetch: tools/cardgen/gen/fetch.sh is not in this clone yet"
-fi
+# The full run calls these too, unless you pass --no-fetch.
+bash tools/cardgen/gen/fetch-model.sh
+echo "fetch-model exit=$?"
+# 0 = the GGUF is in place and the sha256 matched.
+# 1 = bad quant, or the destination is inside the repo or the live pack.
+# 2 = download failed, or curl/sha256sum is missing.
+# 3 = sha256 mismatch.
+bash tools/cardgen/gen/fetch-llama.sh
+echo "fetch-llama exit=$?"
+# 0 = llama-server is ready.
+# 1 = bad argument or a refused destination.
+# 2 = download or build failed, or libcudart is missing (the message names --with-cudart).
+# 3 = sha256 mismatch, or the build had no llama-server.
+# Do not pass --with-cudart unless libcudart is absent. That download is the NVIDIA runtime.
 
 # test — no GPU job, no download.
 bash tools/cardgen/run/run.sh --dry-run
 echo "dry-run exit=$?"
-# 0 = c1, c2, and c3 commands were found. 2 = one of them is missing.
+# 0 = c1, c2, convert, and c3 commands were found. 2 = one of them is missing.
 python3 tools/cardgen/run/report.py self-check
 echo "report self-check exit=$?"
-# 0 = the counter matched the fixture. 1 = it did not.
+# 0 = the counter matched the fixture (a 1-of-10 pass is WARN, not PASS). 1 = it did not.
+python3 tools/cardgen/run/convert.py self-check
+echo "convert self-check exit=$?"
+# 0 = the envelope sha256 and span offsets matched the stored file. 1 = they did not.
 export GALION_KNOWLEDGE_SHARDS=/mnt/g/galion/knowledge-gen/shards
 node tools/cardgen/run/shards-hook.js check
 echo "loader exit=$?"
@@ -178,10 +214,11 @@ echo "loader exit=$?"
 # command has run on the laptop.
 bash tools/cardgen/run/run.sh
 echo "run exit=$?"
-# 0 = PASS (every shard c1, c2, c3 done).
-# 1 = a shard failed, or the fetch script failed.
+# 0 = PASS (every stage done, pass rate >= 50%).
+# 1 = FAIL (a stage or a fetch script failed).
 # 2 = bad arguments, protected path, missing stage, or restrictive weights.
 # 3 = interrupted; partial REPORT.md when the root was safe.
+# 4 = WARN (stages finished, pass rate below 50%, or nothing was judged).
 ```
 
 Nothing in this runner binds a port. C2 may open `127.0.0.1` while a shard is generating, and it must exit with the shard command. Do not start or restart the live service on port 7881.

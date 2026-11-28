@@ -19,7 +19,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-STAGES = ("c1", "c2", "c3")
+STAGES = ("c1", "c2", "convert", "c3")
 CLAIMS = {"fact", "interpretation", "opinion", "contested"}
 STRENGTH = {"none", "weak", "moderate", "strong"}
 REQUIRED = (
@@ -62,6 +62,24 @@ def load_json(path: Path):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def load_json_line(path: Path):
+    if not path.is_file():
+        return None
+    try:
+        first = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in first:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError:
+            return None
+    return None
 
 
 def state_path(root: Path, shard: str) -> Path:
@@ -125,6 +143,40 @@ def count_passed(shard_dir: Path) -> int:
         if is_card(obj):
             found += 1
     return found
+
+
+def passed_roots(root: Path, shard: str) -> list[Path]:
+    """C3 writes shards/NNN/*.json under its --out. The runner uses gate/<shard>/."""
+    found = []
+    for path in (
+        root / "gate" / shard / "shards",
+        root / "shards" / shard,
+    ):
+        if path.is_dir():
+            found.append(path)
+    direct = root / "shards"
+    if direct.is_dir() and not found:
+        nested = direct / shard
+        if nested.is_dir():
+            found.append(nested)
+    return found
+
+
+def count_passed_shard(root: Path, shard: str) -> int:
+    total = 0
+    seen = set()
+    for base in passed_roots(root, shard):
+        for path in base.rglob("*.json"):
+            if "rejects" in path.parts or path.name in SKIP_NAMES or path.name.startswith("metrics"):
+                continue
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            obj = load_json(path)
+            if is_card(obj):
+                total += 1
+    return total
 
 
 def reason_list(obj) -> list[str]:
@@ -204,11 +256,14 @@ def read_reject_file(path: Path, counter: Counter, records: list[int]) -> None:
 def count_rejects(root: Path, shard: str) -> tuple[int, Counter]:
     counter: Counter = Counter()
     records = [0]
-    paths = [root / "rejects" / f"{shard}.jsonl", root / "shards" / shard / "rejects.jsonl"]
-    folder = root / "rejects" / shard
-    if folder.is_dir():
-        paths.extend(sorted(folder.glob("*.json")))
-        paths.extend(sorted(folder.glob("*.jsonl")))
+    paths = [
+        root / "rejects" / f"{shard}.jsonl",
+        root / "gate" / shard / "rejects.jsonl",
+    ]
+    for folder in (root / "gate" / shard / "rejects", root / "rejects" / shard):
+        if folder.is_dir():
+            paths.extend(sorted(folder.glob("*.json")))
+            paths.extend(sorted(folder.glob("*.jsonl")))
     seen = set()
     for path in paths:
         if not path.is_file():
@@ -295,7 +350,30 @@ def mean(values: list[float]):
     return sum(values) / len(values)
 
 
+def licence_text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def restrictive_licence(text: str) -> bool:
+    low = text.lower().replace("_", "-")
+    return (
+        "non-commercial" in low
+        or "noncommercial" in low
+        or "cc-by-nc" in low
+        or "qwen-research" in low
+    )
+
+
+def record_licence(result: dict, text: str) -> None:
+    result["parsed"] += 1
+    if not text.strip():
+        result["missing_licence"] += 1
+    if restrictive_licence(text):
+        result["restrictive"] += 1
+
+
 def scan_sources(path: Path) -> dict:
+    """Count licences on passages, including C1's nested passages[] field."""
     result = {"parsed": 0, "missing_licence": 0, "restrictive": 0, "status": "not measured"}
     if not path.is_file():
         return result
@@ -313,22 +391,47 @@ def scan_sources(path: Path) -> dict:
             continue
         if not isinstance(obj, dict):
             continue
-        result["parsed"] += 1
-        licence = obj.get("licence", obj.get("license", ""))
-        text = licence if isinstance(licence, str) else ""
-        if not text.strip():
-            result["missing_licence"] += 1
-        low = text.lower().replace("_", "-")
-        if (
-            "non-commercial" in low
-            or "noncommercial" in low
-            or "cc-by-nc" in low
-            or "qwen-research" in low
-        ):
-            result["restrictive"] += 1
+        nested = obj.get("passages")
+        if isinstance(nested, list):
+            for passage in nested:
+                if not isinstance(passage, dict):
+                    continue
+                record_licence(result, licence_text(passage.get("licence", passage.get("license", ""))))
+            continue
+        if "licence" in obj or "license" in obj or "text" in obj or "passage" in obj:
+            record_licence(result, licence_text(obj.get("licence", obj.get("license", ""))))
     if result["parsed"]:
         result["status"] = "measured"
     return result
+
+
+def log_number(text: str, key: str):
+    found = None
+    for line in text.splitlines():
+        if key not in line:
+            continue
+        tail = line.split(key, 1)[1].lstrip("= ").split()
+        if not tail:
+            continue
+        token = tail[0]
+        if token == "not":
+            found = None
+            continue
+        try:
+            found = float(token)
+        except ValueError:
+            found = None
+    return found
+
+
+def stage_log_number(root: Path, shard: str, stage: str, key: str):
+    path = root / "log" / f"{shard}-{stage}.log"
+    if not path.is_file():
+        return None
+    try:
+        return log_number(path.read_text(encoding="utf-8", errors="replace"), key)
+    except OSError:
+        return None
 
 
 def stage_block(state: dict, stage: str) -> dict:
@@ -342,11 +445,33 @@ def fmt_num(value, digits: int) -> str:
     return f"{value:.{digits}f}"
 
 
+def fmt_rate(value) -> str:
+    if value is None:
+        return "not measured"
+    return f"{value * 100:.1f}%"
+
+
 def cell(text: str) -> str:
     return str(text).replace("|", "/").replace("\n", " ")
 
 
-def build(root: Path, shards: list[str]) -> dict:
+def pass_rate(passed: int, rejected: int):
+    total = passed + rejected
+    if total <= 0:
+        return None
+    return passed / total
+
+
+def judge(stage_errors: bool, passed: int, rejected: int, min_rate: float) -> str:
+    if stage_errors:
+        return "FAIL"
+    rate = pass_rate(passed, rejected)
+    if rate is None or rate < min_rate:
+        return "WARN"
+    return "PASS"
+
+
+def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
     rows = []
     reason_total: Counter = Counter()
     passed_total = 0
@@ -375,10 +500,11 @@ def build(root: Path, shards: list[str]) -> dict:
             pending += 1
             outcome = "pending"
 
-        passed = count_passed(root / "shards" / shard)
+        passed = count_passed_shard(root, shard)
         rejected, reasons = count_rejects(root, shard)
         c2 = read_metrics(root / "metrics" / f"{shard}-c2.json")
         c3 = read_metrics(root / "metrics" / f"{shard}-c3.json")
+        report_line = load_json_line(root / "gate" / shard / "gate-report.jsonl")
         if rejected == 0 and isinstance(c3, dict) and isinstance(c3.get("reasons"), dict):
             extra: Counter = Counter()
             holder = [0]
@@ -387,10 +513,19 @@ def build(root: Path, shards: list[str]) -> dict:
                 reasons = extra
                 if holder[0]:
                     rejected = holder[0]
+        if passed == 0 and rejected == 0 and isinstance(report_line, dict):
+            header_passed = metric_number(report_line, "passed")
+            header_rejected = metric_number(report_line, "rejected")
+            if header_passed is not None:
+                passed = int(header_passed)
+            if header_rejected is not None:
+                rejected = int(header_rejected)
         passed_total += passed
         rejected_total += rejected
         reason_total.update(reasons)
         tokens = metric_number(c2, "tokens_per_sec", "tokens_per_second", "tok_s")
+        if tokens is None:
+            tokens = stage_log_number(root, shard, "c2", "predicted_tokens_per_s_mean")
         if tokens is not None:
             token_values.append(tokens)
         c3_passed = metric_number(c3, "passed")
@@ -410,12 +545,19 @@ def build(root: Path, shards: list[str]) -> dict:
         gpu_mean = None
         gpu_max = None
         gpu_n = 0
+        gpu_from_log = False
         if telemetry and telemetry["util"]:
             gpu_n = len(telemetry["util"])
             gpu_mean = mean(telemetry["util"])
             gpu_max = max(telemetry["util"])
             gpu_utils.extend(telemetry["util"])
             gpu_samples += gpu_n
+        else:
+            logged_gpu = stage_log_number(root, shard, "c2", "gpu_util_pct_mean")
+            if logged_gpu is not None:
+                gpu_mean = logged_gpu
+                gpu_max = logged_gpu
+                gpu_from_log = True
         if telemetry:
             gpu_mems.extend(telemetry["mem"])
             gpu_powers.extend(telemetry["power"])
@@ -440,9 +582,12 @@ def build(root: Path, shards: list[str]) -> dict:
                 "outcome": outcome,
                 "c1": statuses["c1"],
                 "c2": statuses["c2"],
+                "convert": statuses["convert"],
                 "c3": statuses["c3"],
                 "passed": passed,
                 "rejected": rejected,
+                "rate": pass_rate(passed, rejected),
+                "gpu_from_log": gpu_from_log,
                 "tokens_per_sec": tokens,
                 "gpu_mean": gpu_mean,
                 "gpu_max": gpu_max,
@@ -455,9 +600,9 @@ def build(root: Path, shards: list[str]) -> dict:
             }
         )
 
-    result = "PASS" if shards and done == len(shards) and failed == 0 and pending == 0 else "FAIL"
-    if not shards:
-        result = "FAIL"
+    stage_errors = (not shards) or failed > 0 or pending > 0 or done != len(shards)
+    result = judge(stage_errors, passed_total, rejected_total, min_rate)
+    rate = pass_rate(passed_total, rejected_total)
 
     token_mean = mean(token_values)
     lines = [
@@ -468,7 +613,9 @@ def build(root: Path, shards: list[str]) -> dict:
         "",
         f"result: {result}",
         "",
-        "A number below was counted from shard files, copied from a stage metrics file, or reduced from nvidia-smi samples taken for the whole c2 and c3 process, including startup. Where that input was absent the cell says not measured.",
+        "PASS requires every stage (c1, c2, convert, c3) recorded as done and a pass rate at or above the minimum. A finished run under that rate is WARN. A stage error or a shard still pending is FAIL. Counts are files under gate/<shard>/shards and gate/<shard>/rejects (or shards/<shard> and rejects/<shard>).",
+        "",
+        "A number below was counted from those files, copied from a stage log, or reduced from nvidia-smi samples taken for the whole c2 and c3 process, including startup. Where that input was absent the cell says not measured.",
         "",
         "## Totals",
         "",
@@ -476,8 +623,10 @@ def build(root: Path, shards: list[str]) -> dict:
         f"- shards done: {done}",
         f"- shards failed: {failed}",
         f"- shards pending: {pending}",
-        f"- cards passed (files that match the Knowledge V2 card shape): {passed_total}",
-        f"- cards rejected (reject records): {rejected_total}",
+        f"- cards passed: {passed_total}",
+        f"- cards rejected: {rejected_total}",
+        f"- pass rate: {fmt_rate(rate)}",
+        f"- minimum pass rate: {min_rate * 100:.0f}%",
         f"- tokens/s mean of reported shards: {fmt_num(token_mean, 2)} ({len(token_values)} of {len(shards)} shards reported)",
         f"- GPU util mean: {fmt_num(mean(gpu_utils), 1)} percent over {gpu_samples} nvidia-smi samples"
         if gpu_utils
@@ -488,26 +637,27 @@ def build(root: Path, shards: list[str]) -> dict:
         f"- GPU power mean: {fmt_num(mean(gpu_powers), 1)} W"
         if gpu_powers
         else "- GPU power mean: not measured",
-        f"- wall time, sum of per-stage clocks: {fmt_num(sum(wall_values), 3)} s ({len(wall_values)} of {len(shards)} shards had all three stage clocks)"
+        f"- wall time, sum of per-stage clocks: {fmt_num(sum(wall_values), 3)} s ({len(wall_values)} of {len(shards)} shards had every stage clock)"
         if wall_values
         else "- wall time: not measured",
         "",
         "## Per shard",
         "",
-        "| shard | result | c1 | c2 | c3 | passed | rejected | tokens/s | GPU util mean | wall s | top reasons |",
-        "| --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |",
+        "| shard | stages | rate | passed | rejected | tokens/s | GPU util mean | wall s | top reasons |",
+        "| --- | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |",
     ]
     for row in rows:
         gpu = "not measured"
-        if row["gpu_mean"] is not None:
+        if row["gpu_mean"] is not None and row.get("gpu_from_log"):
+            gpu = f"{row['gpu_mean']:.1f}% (stage log)"
+        elif row["gpu_mean"] is not None:
             gpu = f"{row['gpu_mean']:.1f}% n={row['gpu_n']} max={row['gpu_max']:.1f}%"
+        stages = f"{row['c1']}/{row['c2']}/{row['convert']}/{row['c3']}"
         lines.append(
-            "| {shard} | {outcome} | {c1} | {c2} | {c3} | {passed} | {rejected} | {tokens} | {gpu} | {wall} | {reasons} |".format(
+            "| {shard} | {stages} | {rate} | {passed} | {rejected} | {tokens} | {gpu} | {wall} | {reasons} |".format(
                 shard=cell(row["shard"]),
-                outcome=cell(row["outcome"]),
-                c1=cell(row["c1"]),
-                c2=cell(row["c2"]),
-                c3=cell(row["c3"]),
+                stages=cell(stages),
+                rate=fmt_rate(row["rate"]),
                 passed=row["passed"],
                 rejected=row["rejected"],
                 tokens=fmt_num(row["tokens_per_sec"], 2),
@@ -553,7 +703,7 @@ def build(root: Path, shards: list[str]) -> dict:
             "",
             "## How to read a pass",
             "",
-            "result: PASS means every requested shard has c1, c2, and c3 recorded as done. It does not invent a tokens/s or a GPU percent. Those stay not measured until the stage metrics file and nvidia-smi samples exist.",
+            "result: PASS means every requested shard finished c1, c2, convert, and c3, and passed / (passed + rejected) is at least the minimum. WARN means the stages finished and the rate is below that minimum, or nothing was judged. FAIL means a stage failed or a shard is still pending. tokens/s and GPU percent stay not measured until a log line or an nvidia-smi sample exists.",
             "",
         ]
     )
@@ -626,115 +776,127 @@ def cmd_write(args) -> int:
     repo = Path(args.repo) if args.repo else None
     assert_outside_repo(root, repo)
     shards = shard_list(args.start, args.end)
-    report = build(root, shards)
+    min_rate = args.min_pass_rate
+    if min_rate > 1:
+        min_rate = min_rate / 100
+    if min_rate < 0 or min_rate > 1:
+        raise SystemExit("--min-pass-rate must be between 0 and 1, or a percent from 1 to 100")
+    report = build(root, shards, min_rate)
     out = Path(args.out) if args.out else root / "REPORT.md"
     assert_outside_repo(out.parent, repo)
     atomic_write(out, report["markdown"])
     print(
         f"result: {report['result']} passed={report['passed']} rejected={report['rejected']} report={out}"
     )
-    return 0 if report["result"] == "PASS" else 1
+    if report["result"] == "PASS":
+        return 0
+    if report["result"] == "WARN":
+        return 4
+    return 1
+
+
+def sample_card(card_id: str) -> dict:
+    return {
+        "id": card_id,
+        "title": "Example",
+        "section": "world",
+        "category": "science",
+        "body": "A sentence from the source.\n",
+        "claim_type": "fact",
+        "sources": [
+            {
+                "title": "Example source",
+                "url": "https://example.org/a",
+                "author": "Example",
+                "date": "2020",
+                "accessed": "2026-11-28",
+            }
+        ],
+        "evidence_strength": "moderate",
+        "said_by": "Example",
+        "as_of_date": "2020",
+        "status": "sourced - needs review",
+        "contested_views": [],
+        "related": [],
+    }
+
+
+def mark_done(root: Path, shard: str, walls: dict) -> None:
+    for stage, wall in walls.items():
+        state = load_state(root, shard)
+        state.setdefault("stages", {})[stage] = {"status": "done", "exit": 0, "wall_s": wall}
+        save_state(root, shard, state)
 
 
 def cmd_self_check(_args) -> int:
     with tempfile.TemporaryDirectory(prefix="cardgen-report-") as tmp:
         root = Path(tmp)
-        card = {
-            "id": "example-card",
-            "title": "Example",
-            "section": "world",
-            "category": "science",
-            "body": "A sentence from the source.\n",
-            "claim_type": "fact",
-            "sources": [
-                {
-                    "title": "Example source",
-                    "url": "https://example.org/a",
-                    "author": "Example",
-                    "date": "2020",
-                    "accessed": "2026-11-28",
-                }
-            ],
-            "evidence_strength": "moderate",
-            "said_by": "Example",
-            "as_of_date": "2020",
-            "status": "sourced - needs review",
-            "contested_views": [],
-            "related": [],
-        }
-        shard = root / "shards" / "000"
-        shard.mkdir(parents=True)
-        (shard / "example-card.json").write_text(json.dumps(card) + "\n", encoding="utf-8")
-        (shard / "metrics.json").write_text("{}\n", encoding="utf-8")
-        (root / "rejects").mkdir()
-        (root / "rejects" / "000.jsonl").write_text(
-            "\n".join(
-                [
-                    json.dumps({"id": "a", "reason": "span_not_in_source"}),
-                    json.dumps({"id": "b", "reason": "wikipedia"}),
-                ]
+        errors = []
+        passed_dir = root / "gate" / "001" / "shards" / "000"
+        passed_dir.mkdir(parents=True)
+        (passed_dir / "example-card.json").write_text(
+            json.dumps(sample_card("example-card")) + "\n", encoding="utf-8"
+        )
+        reject_dir = root / "gate" / "001" / "rejects"
+        reject_dir.mkdir()
+        for index in range(9):
+            (reject_dir / f"{index:04}-bad.json").write_text(
+                json.dumps({"id": f"bad-{index}", "reasons": [{"code": "span_not_in_source", "detail": "no"}]})
+                + "\n",
+                encoding="utf-8",
             )
-            + "\n",
-            encoding="utf-8",
-        )
         (root / "metrics").mkdir()
-        (root / "metrics" / "000-c2.json").write_text(
-            json.dumps({"tokens_per_sec": 12.5, "status": "done"}) + "\n",
-            encoding="utf-8",
-        )
-        (root / "metrics" / "000-c3.json").write_text(
-            json.dumps({"passed": 1, "rejected": 2}) + "\n",
-            encoding="utf-8",
+        (root / "metrics" / "001-c2.json").write_text(
+            json.dumps({"tokens_per_sec": 12.5}) + "\n", encoding="utf-8"
         )
         (root / "telemetry").mkdir()
-        (root / "telemetry" / "000-c2.csv").write_text(
+        (root / "telemetry" / "001-c2.csv").write_text(
             "unix_ms,util_gpu,mem_used_mib,power_w\n1,10,100,5\n2,30,300,15\n",
             encoding="utf-8",
         )
         (root / "sources").mkdir()
-        (root / "sources" / "000.jsonl").write_text(
-            json.dumps({"text": "A sentence from the source.", "licence": "CC BY 4.0"}) + "\n",
+        (root / "sources" / "001.jsonl").write_text(
+            json.dumps(
+                {
+                    "topic_id": "t",
+                    "status": "ok",
+                    "passages": [{"text": "A sentence from the source.", "licence": "CC-BY-4.0"}],
+                }
+            )
+            + "\n",
             encoding="utf-8",
         )
-        for stage, wall in (("c1", 1.0), ("c2", 2.0), ("c3", 3.0)):
-            state = load_state(root, "000")
-            state.setdefault("stages", {})[stage] = {"status": "done", "exit": 0, "wall_s": wall}
-            save_state(root, "000", state)
-        report = build(root, ["000"])
-        errors = []
-        if report["result"] != "PASS":
-            errors.append(f"result {report['result']}")
-        if report["passed"] != 1:
-            errors.append(f"passed {report['passed']}")
-        if report["rejected"] != 2:
-            errors.append(f"rejected {report['rejected']}")
-        if report["rows"][0]["tokens_per_sec"] != 12.5:
+        mark_done(root, "001", {"c1": 1.0, "c2": 2.0, "convert": 0.0, "c3": 3.0})
+        low = build(root, ["001"])
+        if low["result"] != "WARN":
+            errors.append(f"low rate {low['result']}")
+        if low["passed"] != 1 or low["rejected"] != 9:
+            errors.append(f"counts {low['passed']} {low['rejected']}")
+        if low["rows"][0]["tokens_per_sec"] != 12.5:
             errors.append("tokens")
-        if report["rows"][0]["gpu_mean"] != 20.0:
-            errors.append(f"gpu {report['rows'][0]['gpu_mean']}")
-        if report["rows"][0]["wall_s"] != 6.0:
-            errors.append(f"wall {report['rows'][0]['wall_s']}")
-        if "not measured" in report["markdown"] and "GPU util mean:" in report["markdown"]:
-            # The measured shard must not be described as unmeasured in the GPU total line.
-            for line in report["markdown"].splitlines():
-                if line.startswith("- GPU util mean:") and "not measured" in line:
-                    errors.append("gpu total not measured")
-        empty = build(root, ["001"])
-        if empty["rows"][0]["tokens_per_sec"] is not None:
-            errors.append("empty shard invented tokens")
-        if empty["result"] != "FAIL":
-            errors.append("missing shard passed")
-        if "not measured" not in empty["markdown"]:
-            errors.append("missing shard should say not measured")
-        restrictive = root / "sources" / "009.jsonl"
-        restrictive.write_text(
-            json.dumps({"text": "x", "licence": "CC-BY-NC"}) + "\n",
-            encoding="utf-8",
-        )
-        # licence command on 000 is clean; 009 is restrictive
-        info = scan_sources(restrictive)
-        if info["restrictive"] != 1:
-            errors.append("restrictive scan")
+        if low["rows"][0]["gpu_mean"] != 20.0:
+            errors.append(f"gpu {low['rows'][0]['gpu_mean']}")
+        if low["rows"][0]["wall_s"] != 6.0:
+            errors.append(f"wall {low['rows'][0]['wall_s']}")
+        nested = scan_sources(root / "sources" / "001.jsonl")
+        if nested["parsed"] != 1 or nested["missing_licence"] != 0:
+            errors.append(f"nested licence {nested}")
+        high_dir = root / "gate" / "002" / "shards" / "000"
+        high_dir.mkdir(parents=True)
+        for name in ("one", "two"):
+            (high_dir / f"{name}.json").write_text(
+                json.dumps(sample_card(name)) + "\n", encoding="utf-8"
+            )
+        mark_done(root, "002", {"c1": 1.0, "c2": 1.0, "convert": 1.0, "c3": 1.0})
+        high = build(root, ["002"], 0.5)
+        if high["result"] != "PASS":
+            errors.append(f"high rate {high['result']}")
+        state = load_state(root, "002")
+        state["stages"]["c3"] = {"status": "failed", "exit": 1, "wall_s": 1.0}
+        save_state(root, "002", state)
+        failed = build(root, ["002"], 0.5)
+        if failed["result"] != "FAIL":
+            errors.append(f"stage error {failed['result']}")
         if errors:
             print("self-check FAIL " + "; ".join(errors))
             return 1
@@ -773,6 +935,7 @@ def main(argv: list[str]) -> int:
     write.add_argument("--from", dest="start", type=int, required=True)
     write.add_argument("--to", dest="end", type=int, required=True)
     write.add_argument("--out", default="")
+    write.add_argument("--min-pass-rate", type=float, default=0.5)
     write.set_defaults(func=cmd_write)
 
     check = sub.add_parser("self-check")

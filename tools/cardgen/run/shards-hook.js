@@ -103,6 +103,59 @@ function cardFiles(dir) {
   return found;
 }
 
+const SKIP_DIRS = new Set([
+  "rejects",
+  "drafts",
+  "sources",
+  "envelopes",
+  "stored",
+  "models",
+  "cache",
+  "state",
+  "log",
+  "metrics",
+  "telemetry",
+]);
+
+function shardLabel(file, root) {
+  const rel = path.relative(root, file);
+  const parts = rel.split(path.sep);
+  for (let i = parts.length - 2; i >= 0; i -= 1) {
+    if (/^[0-9]{3}$/.test(parts[i])) return parts[i];
+  }
+  return path.basename(root);
+}
+
+function walkCards(dir, root, out, depth) {
+  if (depth > 5 || !fs.existsSync(dir)) return;
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (_err) {
+    return;
+  }
+  for (const name of names) {
+    if (SKIP_DIRS.has(name)) continue;
+    const full = path.join(dir, name);
+    let stat;
+    try {
+      stat = fs.statSync(full);
+    } catch (_err) {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      walkCards(full, root, out, depth + 1);
+      continue;
+    }
+    if (!name.endsWith(".json") || SKIP.has(name) || name.startsWith("metrics")) continue;
+    const relParts = path.relative(root, full).split(path.sep);
+    const rootIsShards = path.basename(root) === "shards";
+    if (!rootIsShards && !relParts.includes("shards")) continue;
+    if (relParts.includes("rejects") || relParts.includes("drafts")) continue;
+    out.push(full);
+  }
+}
+
 function load() {
   const root = shardsRoot();
   if (!root) return [];
@@ -113,23 +166,21 @@ function load() {
     throw error;
   }
   if (!fs.existsSync(root)) return [];
+  const files = [];
+  walkCards(root, root, files, 0);
+  files.sort();
   const cards = [];
-  for (const name of fs.readdirSync(root)) {
-    const dir = path.join(root, name);
-    if (!fs.statSync(dir).isDirectory()) continue;
-    if (!/^[0-9]{3}$/.test(name)) continue;
-    for (const file of cardFiles(dir)) {
-      let parsed;
-      try {
-        parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch (_err) {
-        continue;
-      }
-      if (!isCard(parsed)) continue;
-      const fileReal = real(file);
-      if (protectedParents().some((parent) => inside(fileReal, parent))) continue;
-      cards.push({ shard: name, file: file, card: parsed });
+  for (const file of files) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (_err) {
+      continue;
     }
+    if (!isCard(parsed)) continue;
+    const fileReal = real(file);
+    if (protectedParents().some((parent) => inside(fileReal, parent))) continue;
+    cards.push({ shard: shardLabel(file, root), file: file, card: parsed });
   }
   return cards;
 }
