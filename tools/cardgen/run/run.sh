@@ -37,6 +37,8 @@ DRY=0
 REPORT_ONLY=0
 STOP_ON_FAIL=0
 NO_FETCH=0
+CPU=0
+LIMIT=""
 MIN_RATE="${CARDGEN_MIN_PASS_RATE:-0.5}"
 SLOTS="${CARDGEN_SLOTS:-8}"
 BATCH="${CARDGEN_BATCH_SIZE:-64}"
@@ -45,6 +47,7 @@ SHARD_SIZE="${CARDGEN_SHARD_SIZE:-100}"
 usage() {
   cat <<'EOF'
 usage: run.sh [--root DIR] [--from N] [--to N] [--shards N] [--shard N]
+              [--limit N] [--cpu]
               [--min-pass-rate 0.5] [--slots 8] [--batch-size 64] [--shard-size 100]
               [--force] [--dry-run] [--report-only] [--stop-on-fail] [--no-fetch]
 
@@ -68,6 +71,8 @@ while [[ $# -gt 0 ]]; do
     --to) TO=${2:?--to needs a number}; shift 2 ;;
     --shards) SHARDS_N=${2:?--shards needs a number}; shift 2 ;;
     --shard) ONLY=${2:?--shard needs a number}; shift 2 ;;
+    --limit) LIMIT=${2:?--limit needs a number}; shift 2 ;;
+    --cpu) CPU=1; shift ;;
     --min-pass-rate) MIN_RATE=${2:?--min-pass-rate needs a number}; shift 2 ;;
     --slots) SLOTS=${2:?--slots needs a number}; shift 2 ;;
     --batch-size) BATCH=${2:?--batch-size needs a number}; shift 2 ;;
@@ -104,6 +109,10 @@ if [[ "$TO" -lt "$FROM" ]]; then
 fi
 if [[ "$FROM" -lt 1 ]]; then
   echo "shard ids are 001-042; --from ${FROM} is below 001" >&2
+  exit 2
+fi
+if [[ -n "$LIMIT" ]] && ! is_int "$LIMIT"; then
+  echo "--limit must be an integer" >&2
   exit 2
 fi
 
@@ -203,6 +212,9 @@ prepare_stage() {
     c2)
       release_or_cargo "$REPO/tools/cardgen/gen" cardgen CARDGEN_C2 || return 2
       STAGE_ARGS=(generate --sources "$ROOT/sources" --out "$ROOT/drafts" --shard "$shard" --spawn --slots "$SLOTS")
+      if [[ -n "$LIMIT" ]]; then
+        STAGE_ARGS+=(--limit "$LIMIT")
+      fi
       ;;
     convert)
       STAGE_CMD=(python3 "$CONVERT_PY" convert)
@@ -213,6 +225,9 @@ prepare_stage() {
       STAGE_ARGS=(--drafts "$ROOT/envelopes/$shard" --sources "$ROOT/stored" --schema "$REPO/v2/data/schema.json" --existing "$cards" --out "$ROOT/gate/$shard" --model "$model" --batch-size "$BATCH" --shard-size "$SHARD_SIZE")
       if [[ -d "$REPO/v2/shards" ]]; then
         STAGE_ARGS+=(--existing "$REPO/v2/shards")
+      fi
+      if [[ "$CPU" -eq 1 ]]; then
+        STAGE_ARGS+=(--cpu)
       fi
       ;;
     *)
@@ -259,15 +274,95 @@ refuse_restrictive_model
 mkdir -p "$ROOT/sources" "$ROOT/drafts" "$ROOT/envelopes" "$ROOT/stored" "$ROOT/gate" \
   "$ROOT/metrics" "$ROOT/state" "$ROOT/telemetry" "$ROOT/log"
 
+python3 - "$ROOT/state/options.json" "$LIMIT" "$CPU" <<'PY'
+import json, sys
+path, limit, cpu = sys.argv[1:]
+body = {"c2_limit": int(limit) if limit else None, "cpu": cpu == "1"}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(body, handle)
+    handle.write("\n")
+PY
+
+if [[ "$CPU" -eq 1 ]]; then
+  nli_env="${CARDGEN_NLI_MODEL:-$ROOT/models/nli}/env.sh"
+  if [[ -f "$nli_env" ]]; then
+    set -a
+    set +u
+    # shellcheck disable=SC1090
+    source "$nli_env"
+    set +a
+    set -u
+  fi
+fi
+
+build_cpu_llama() {
+  local root="${GALION_ROOT:-/mnt/g/galion}"
+  local pin="dc8e7ebf5b42dc2bd82c8614a9e63d5541332f46"
+  local dest="$root/models/llama.cpp"
+  local src="$root/models/llama.cpp-src"
+  local build="$root/models/llama.cpp-cpu-build"
+  local repo
+  repo=$(realpath -m "$REPO")
+  case "$(realpath -m "$dest")/" in
+    "$repo/"*)
+      echo "refusing to build llama-server inside the git repo" >&2
+      return 2
+      ;;
+  esac
+  if [[ -x "$dest/llama-server" && -f "$dest/VERSION" ]] && grep -q 'cpu$' "$dest/VERSION"; then
+    echo "CPU llama-server already present: $dest/llama-server"
+    return 0
+  fi
+  if ! command -v git >/dev/null 2>&1 || ! command -v cmake >/dev/null 2>&1 || ! command -v g++ >/dev/null 2>&1; then
+    echo "CPU llama-server needs git, cmake, and g++" >&2
+    return 2
+  fi
+  mkdir -p "$root/models"
+  if [[ ! -d "$src/.git" ]]; then
+    git clone --filter=blob:none "https://github.com/ggml-org/llama.cpp" "$src" || return $?
+  fi
+  git -C "$src" fetch --depth 1 origin "$pin" || return $?
+  git -C "$src" checkout --detach "$pin" || return $?
+  cmake -S "$src" -B "$build" -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release || return $?
+  cmake --build "$build" --target llama-server -j "$(nproc 2>/dev/null || echo 1)" || return $?
+  local real
+  real=$(find "$build" -type f -name llama-server -perm -u+x -print -quit)
+  if [[ -z "$real" ]]; then
+    echo "CPU build finished but llama-server was not found" >&2
+    return 3
+  fi
+  mkdir -p "$dest"
+  cat > "$dest/llama-server" <<EOF
+#!/bin/sh
+exec $(printf '%q' "$real") "\$@"
+EOF
+  chmod +x "$dest/llama-server"
+  printf '%s cpu\n' "$pin" > "$dest/VERSION"
+  echo "ready $dest/llama-server"
+}
+
 run_fetch() {
   local dir="$REPO/tools/cardgen/gen"
-  local script
+  local script rc
   for script in fetch-model.sh fetch-llama.sh; do
     if [[ ! -f "$dir/$script" ]]; then
       echo "fetch: $dir/$script is not in this clone" >&2
       return 2
     fi
     echo "fetch: $script" >&2
+    if [[ "$script" == "fetch-llama.sh" && "$CPU" -eq 1 ]]; then
+      rc=0
+      bash "$dir/$script" || rc=$?
+      if [[ "$rc" -eq 0 ]]; then
+        continue
+      fi
+      if [[ "$rc" -eq 2 ]]; then
+        echo "libcudart was not found; continuing with a CPU build of llama-server (GGML_CUDA=OFF)."
+        build_cpu_llama || return $?
+        continue
+      fi
+      return "$rc"
+    fi
     bash "$dir/$script" || return $?
   done
   local nli="${CARDGEN_NLI_MODEL:-$ROOT/models/nli}"

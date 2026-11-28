@@ -462,20 +462,116 @@ def pass_rate(passed: int, rejected: int):
     return passed / total
 
 
-def judge(stage_errors: bool, passed: int, rejected: int, min_rate: float) -> str:
+def end_rate(passed: int, passages_in: int):
+    if passages_in <= 0:
+        return None
+    return passed / passages_in
+
+
+def judge(stage_errors: bool, passed: int, passages_in: int, min_rate: float) -> str:
     if stage_errors:
         return "FAIL"
-    rate = pass_rate(passed, rejected)
+    rate = end_rate(passed, passages_in)
     if rate is None or rate < min_rate:
         return "WARN"
     return "PASS"
 
 
+def count_passages(path: Path) -> int:
+    """Passage objects C1 stored, or one flat source line when it has text."""
+    if not path.is_file():
+        return 0
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0
+    found = 0
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        nested = obj.get("passages")
+        if isinstance(nested, list):
+            for passage in nested:
+                if isinstance(passage, dict) and (
+                    isinstance(passage.get("text"), str) or isinstance(passage.get("passage"), str)
+                ):
+                    text = passage.get("text") or passage.get("passage") or ""
+                    if str(text).strip():
+                        found += 1
+            continue
+        text = obj.get("text") or obj.get("passage") or ""
+        if isinstance(text, str) and text.strip():
+            found += 1
+    return found
+
+
+def count_c2_cards(directory: Path) -> int:
+    if not directory.is_dir():
+        return 0
+    found = 0
+    for path in directory.glob("*.json"):
+        if path.name.startswith("miss") or path.name in SKIP_NAMES:
+            continue
+        obj = load_json(path)
+        if isinstance(obj, dict) and isinstance(obj.get("id"), str) and obj["id"]:
+            found += 1
+    return found
+
+
+def count_c2_misses(path: Path) -> Counter:
+    counter: Counter = Counter()
+    if not path.is_file():
+        return counter
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return counter
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            counter["unparseable"] += 1
+            continue
+        if not isinstance(obj, dict):
+            counter["unspecified"] += 1
+            continue
+        reason = obj.get("reason") or obj.get("code") or "unspecified"
+        if isinstance(reason, str) and reason.strip():
+            counter[reason.strip()] += 1
+        else:
+            counter["unspecified"] += 1
+    return counter
+
+
+def c2_limit(root: Path):
+    options = load_json(root / "state" / "options.json")
+    if not isinstance(options, dict):
+        return None
+    limit = options.get("c2_limit")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        return None
+    return limit
+
+
 def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
     rows = []
     reason_total: Counter = Counter()
+    miss_total: Counter = Counter()
     passed_total = 0
     rejected_total = 0
+    passages_total = 0
+    cards_total = 0
+    misses_total = 0
     token_values = []
     gpu_utils: list[float] = []
     gpu_mems: list[float] = []
@@ -575,7 +671,11 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
             wall_values.append(shard_wall)
 
         sources = scan_sources(root / "sources" / f"{shard}.jsonl")
+        passages = count_passages(root / "sources" / f"{shard}.jsonl")
+        c2_cards = count_c2_cards(root / "drafts" / shard)
+        c2_misses = count_c2_misses(root / "drafts" / shard / "misses.jsonl")
         top = ", ".join(f"{name} {count}" for name, count in reasons.most_common(3)) or "none"
+        miss_top = ", ".join(f"{name} {count}" for name, count in c2_misses.most_common(3)) or "none"
         rows.append(
             {
                 "shard": shard,
@@ -584,9 +684,14 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
                 "c2": statuses["c2"],
                 "convert": statuses["convert"],
                 "c3": statuses["c3"],
+                "passages": passages,
+                "c2_cards": c2_cards,
+                "c2_misses": sum(c2_misses.values()),
+                "miss_reasons": miss_top,
                 "passed": passed,
                 "rejected": rejected,
-                "rate": pass_rate(passed, rejected),
+                "rate": end_rate(passed, passages),
+                "gate_rate": pass_rate(passed, rejected),
                 "gpu_from_log": gpu_from_log,
                 "tokens_per_sec": tokens,
                 "gpu_mean": gpu_mean,
@@ -599,10 +704,24 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
                 "sources_missing_licence": sources["missing_licence"] if sources["status"] == "measured" else None,
             }
         )
+        miss_total.update(c2_misses)
+
+    limit = c2_limit(root)
+    if limit is not None:
+        remaining = limit
+        for row in rows:
+            take = min(row["passages"], remaining)
+            row["passages"] = take
+            row["rate"] = end_rate(row["passed"], take)
+            remaining -= take
+    passages_total = sum(row["passages"] for row in rows)
+    cards_total = sum(row["c2_cards"] for row in rows)
+    misses_total = sum(row["c2_misses"] for row in rows)
 
     stage_errors = (not shards) or failed > 0 or pending > 0 or done != len(shards)
-    result = judge(stage_errors, passed_total, rejected_total, min_rate)
-    rate = pass_rate(passed_total, rejected_total)
+    result = judge(stage_errors, passed_total, passages_total, min_rate)
+    rate = end_rate(passed_total, passages_total)
+    gate = pass_rate(passed_total, rejected_total)
 
     token_mean = mean(token_values)
     lines = [
@@ -613,7 +732,7 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
         "",
         f"result: {result}",
         "",
-        "PASS requires every stage (c1, c2, convert, c3) recorded as done and a pass rate at or above the minimum. A finished run under that rate is WARN. A stage error or a shard still pending is FAIL. Counts are files under gate/<shard>/shards and gate/<shard>/rejects (or shards/<shard> and rejects/<shard>).",
+        "PASS requires every stage done and gate-passed / passages-in at or above the minimum. The gate-only rate ignores C2 misses and is not the pass line. A finished run under the passage rate is WARN. A stage error or a shard still pending is FAIL.",
         "",
         "A number below was counted from those files, copied from a stage log, or reduced from nvidia-smi samples taken for the whole c2 and c3 process, including startup. Where that input was absent the cell says not measured.",
         "",
@@ -623,9 +742,13 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
         f"- shards done: {done}",
         f"- shards failed: {failed}",
         f"- shards pending: {pending}",
-        f"- cards passed: {passed_total}",
-        f"- cards rejected: {rejected_total}",
-        f"- pass rate: {fmt_rate(rate)}",
+        f"- passages in: {passages_total}",
+        f"- C2 cards: {cards_total}",
+        f"- C2 misses: {misses_total}",
+        f"- gate passed: {passed_total}",
+        f"- gate rejected: {rejected_total}",
+        f"- pass rate (gate passed / passages in): {fmt_rate(rate)}",
+        f"- gate-only rate (gate passed / gate passed + gate rejected): {fmt_rate(gate)}",
         f"- minimum pass rate: {min_rate * 100:.0f}%",
         f"- tokens/s mean of reported shards: {fmt_num(token_mean, 2)} ({len(token_values)} of {len(shards)} shards reported)",
         f"- GPU util mean: {fmt_num(mean(gpu_utils), 1)} percent over {gpu_samples} nvidia-smi samples"
@@ -643,8 +766,8 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
         "",
         "## Per shard",
         "",
-        "| shard | stages | rate | passed | rejected | tokens/s | GPU util mean | wall s | top reasons |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |",
+        "| shard | stages | passages | C2 cards | C2 misses | gate passed | gate rejected | pass rate | gate-only | tokens/s | GPU util mean | wall s |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
     ]
     for row in rows:
         gpu = "not measured"
@@ -654,19 +777,30 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
             gpu = f"{row['gpu_mean']:.1f}% n={row['gpu_n']} max={row['gpu_max']:.1f}%"
         stages = f"{row['c1']}/{row['c2']}/{row['convert']}/{row['c3']}"
         lines.append(
-            "| {shard} | {stages} | {rate} | {passed} | {rejected} | {tokens} | {gpu} | {wall} | {reasons} |".format(
+            "| {shard} | {stages} | {passages} | {cards} | {misses} | {passed} | {rejected} | {rate} | {gate} | {tokens} | {gpu} | {wall} |".format(
                 shard=cell(row["shard"]),
                 stages=cell(stages),
+                passages=row["passages"],
+                cards=row["c2_cards"],
+                misses=row["c2_misses"],
                 rate=fmt_rate(row["rate"]),
+                gate=fmt_rate(row["gate_rate"]),
                 passed=row["passed"],
                 rejected=row["rejected"],
                 tokens=fmt_num(row["tokens_per_sec"], 2),
                 gpu=cell(gpu),
                 wall=fmt_num(row["wall_s"], 3),
-                reasons=cell(row["reasons"]),
             )
         )
-    lines.extend(["", "## Reject reasons", ""])
+    lines.extend(["", "## C2 misses", ""])
+    if miss_total:
+        lines.append("| reason | count |")
+        lines.append("| --- | ---: |")
+        for name, count in miss_total.most_common():
+            lines.append(f"| {cell(name)} | {count} |")
+    else:
+        lines.append("No C2 miss lines.")
+    lines.extend(["", "## Gate reject reasons", ""])
     if reason_total:
         lines.append("| reason | count |")
         lines.append("| --- | ---: |")
@@ -703,7 +837,7 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
             "",
             "## How to read a pass",
             "",
-            "result: PASS means every requested shard finished c1, c2, convert, and c3, and passed / (passed + rejected) is at least the minimum. WARN means the stages finished and the rate is below that minimum, or nothing was judged. FAIL means a stage failed or a shard is still pending. tokens/s and GPU percent stay not measured until a log line or an nvidia-smi sample exists.",
+            "result: PASS means every requested shard finished c1, c2, convert, and c3, and gate passed / passages in is at least the minimum. The gate-only rate is the share of drafts the gate kept. It does not count a C2 miss. WARN means the stages finished and the passage rate is below the minimum, or no passage went in. FAIL means a stage failed or a shard is still pending. tokens/s and GPU percent stay not measured until a log line or an nvidia-smi sample exists.",
             "",
         ]
     )
@@ -711,6 +845,9 @@ def build(root: Path, shards: list[str], min_rate: float = 0.5) -> dict:
         "result": result,
         "passed": passed_total,
         "rejected": rejected_total,
+        "passages": passages_total,
+        "c2_cards": cards_total,
+        "c2_misses": misses_total,
         "done": done,
         "failed": failed,
         "pending": pending,
@@ -855,23 +992,34 @@ def cmd_self_check(_args) -> int:
             encoding="utf-8",
         )
         (root / "sources").mkdir()
+        passages = [{"text": f"Passage {index} from the source.", "licence": "CC-BY-4.0"} for index in range(10)]
         (root / "sources" / "001.jsonl").write_text(
-            json.dumps(
-                {
-                    "topic_id": "t",
-                    "status": "ok",
-                    "passages": [{"text": "A sentence from the source.", "licence": "CC-BY-4.0"}],
-                }
-            )
-            + "\n",
+            json.dumps({"topic_id": "t", "status": "ok", "passages": passages}) + "\n",
             encoding="utf-8",
         )
+        drafts = root / "drafts" / "001"
+        drafts.mkdir(parents=True)
+        (drafts / "example-card.json").write_text(
+            json.dumps(sample_card("example-card")) + "\n", encoding="utf-8"
+        )
+        misses = []
+        for index in range(9):
+            misses.append(json.dumps({"passage_id": f"p{index}", "reason": "draft_json", "answer": "I don't know."}))
+        (drafts / "misses.jsonl").write_text("\n".join(misses) + "\n", encoding="utf-8")
         mark_done(root, "001", {"c1": 1.0, "c2": 2.0, "convert": 0.0, "c3": 3.0})
         low = build(root, ["001"])
         if low["result"] != "WARN":
             errors.append(f"low rate {low['result']}")
         if low["passed"] != 1 or low["rejected"] != 9:
             errors.append(f"counts {low['passed']} {low['rejected']}")
+        if low["passages"] != 10 or low["c2_cards"] != 1 or low["c2_misses"] != 9:
+            errors.append(
+                f"pipeline {low['passages']} cards {low['c2_cards']} misses {low['c2_misses']}"
+            )
+        if "draft_json" not in low["markdown"]:
+            errors.append("miss reason hidden")
+        if "gate-only rate" not in low["markdown"]:
+            errors.append("gate-only line missing")
         if low["rows"][0]["tokens_per_sec"] != 12.5:
             errors.append("tokens")
         if low["rows"][0]["gpu_mean"] != 20.0:
@@ -879,12 +1027,32 @@ def cmd_self_check(_args) -> int:
         if low["rows"][0]["wall_s"] != 6.0:
             errors.append(f"wall {low['rows'][0]['wall_s']}")
         nested = scan_sources(root / "sources" / "001.jsonl")
-        if nested["parsed"] != 1 or nested["missing_licence"] != 0:
+        if nested["parsed"] != 10 or nested["missing_licence"] != 0:
             errors.append(f"nested licence {nested}")
         high_dir = root / "gate" / "002" / "shards" / "000"
         high_dir.mkdir(parents=True)
         for name in ("one", "two"):
             (high_dir / f"{name}.json").write_text(
+                json.dumps(sample_card(name)) + "\n", encoding="utf-8"
+            )
+        (root / "sources" / "002.jsonl").write_text(
+            json.dumps(
+                {
+                    "topic_id": "u",
+                    "status": "ok",
+                    "passages": [
+                        {"text": "One.", "licence": "CC-BY-4.0"},
+                        {"text": "Two.", "licence": "CC-BY-4.0"},
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        high_drafts = root / "drafts" / "002"
+        high_drafts.mkdir(parents=True)
+        for name in ("one", "two"):
+            (high_drafts / f"{name}.json").write_text(
                 json.dumps(sample_card(name)) + "\n", encoding="utf-8"
             )
         mark_done(root, "002", {"c1": 1.0, "c2": 1.0, "convert": 1.0, "c3": 1.0})

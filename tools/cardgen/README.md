@@ -47,7 +47,7 @@ Shard ids are `001` through `042`. That is C1's plan. `--from 0` is rejected.
 
 ```bash
 bash tools/cardgen/run/run.sh --min-pass-rate 0.5 --slots 8 --batch-size 64 --shard-size 100
-bash tools/cardgen/run/run.sh --no-fetch    # weights already on G:
+bash tools/cardgen/run/run.sh --shard 1 --limit 12 --cpu --no-fetch
 ```
 
 ## What a pass is
@@ -57,9 +57,11 @@ bash tools/cardgen/run/run.sh --no-fetch    # weights already on G:
 PASS needs both of these:
 
 - c1, c2, convert, and c3 are done for every requested shard (no stage error, nothing still pending).
-- passed / (passed + rejected) is at least `--min-pass-rate` (default 0.5, also `CARDGEN_MIN_PASS_RATE`).
+- gate passed / passages in is at least `--min-pass-rate` (default 0.5, also `CARDGEN_MIN_PASS_RATE`).
 
-A finished run under that rate is `result: WARN` and exit 4. Nine rejects out of eleven drafts is WARN, not PASS. A stage error is `result: FAIL` and exit 1.
+Passages in are the passage objects in `sources/NNN.jsonl` (capped by `--limit` when that was used). C2 misses stay in that denominator. The gate-only rate, passed / (passed + rejected), is a second line and does not decide PASS. Six gate passes out of six drafts is not a pass when twelve passages went in and six were C2 misses: that rate is 6/12. A finished run under the passage rate is `result: WARN` and exit 4. A stage error is `result: FAIL` and exit 1.
+
+`--limit N` is passed only to C2 `generate`. `--cpu` passes `--cpu` to `cardgate` and sources `$ROOT/models/nli/env.sh` when that file exists. If `fetch-llama.sh` then exits 2 because `libcudart` is missing, the runner prints one line and builds llama-server with `GGML_CUDA=OFF`.
 
 Passed cards are the JSON files under `gate/<shard>/shards/`. Rejects are `gate/<shard>/rejects/*.json`, and each reason object’s `code` is counted. `tokens/s` is the `predicted_tokens_per_s_mean` line C2 prints. GPU percent is the `nvidia-smi` samples taken during c2 and c3, or that same C2 log line when no sample was stored. Wall time is the sum of the stage clocks. If a figure was not written, the report says **not measured**.
 
@@ -214,11 +216,13 @@ echo "loader exit=$?"
 # command has run on the laptop.
 bash tools/cardgen/run/run.sh
 echo "run exit=$?"
-# 0 = PASS (every stage done, pass rate >= 50%).
+# 0 = PASS (every stage done, gate passed / passages in >= 50%).
 # 1 = FAIL (a stage or a fetch script failed).
 # 2 = bad arguments, protected path, missing stage, or restrictive weights.
 # 3 = interrupted; partial REPORT.md when the root was safe.
-# 4 = WARN (stages finished, pass rate below 50%, or nothing was judged).
+# 4 = WARN (stages finished, passage rate below 50%, or no passage went in).
+# A CPU shard, no CUDA runtime:
+#   bash tools/cardgen/run/run.sh --shard 1 --limit 12 --cpu
 ```
 
 Nothing in this runner binds a port. C2 may open `127.0.0.1` while a shard is generating, and it must exit with the shard command. Do not start or restart the live service on port 7881.
