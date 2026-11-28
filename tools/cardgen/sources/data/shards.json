@@ -1,0 +1,501 @@
+{
+  "schema": "galion-cardgen-assignment/1",
+  "shards": [
+    {
+      "id": "001",
+      "section": "world",
+      "category": "biology",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "biology",
+      "book_title": "Biology",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "002",
+      "section": "world",
+      "category": "biology",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "biology",
+      "book_title": "Biology",
+      "index_start": 100,
+      "count": 100
+    },
+    {
+      "id": "003",
+      "section": "world",
+      "category": "biology",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "biology",
+      "book_title": "Biology",
+      "index_start": 200,
+      "count": 100
+    },
+    {
+      "id": "004",
+      "section": "world",
+      "category": "medicine",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "anatomy-and-physiology",
+      "book_title": "Anatomy and Physiology",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "005",
+      "section": "world",
+      "category": "medicine",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "anatomy-and-physiology",
+      "book_title": "Anatomy and Physiology",
+      "index_start": 100,
+      "count": 100
+    },
+    {
+      "id": "006",
+      "section": "world",
+      "category": "medicine",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/medicine.jsonl"
+    },
+    {
+      "id": "007",
+      "section": "world",
+      "category": "chemistry",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "chemistry",
+      "book_title": "Chemistry",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "008",
+      "section": "world",
+      "category": "chemistry",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "chemistry",
+      "book_title": "Chemistry",
+      "index_start": 100,
+      "count": 100
+    },
+    {
+      "id": "009",
+      "section": "world",
+      "category": "physics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "college-physics",
+      "book_title": "College Physics",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "010",
+      "section": "world",
+      "category": "physics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "college-physics",
+      "book_title": "College Physics",
+      "index_start": 100,
+      "count": 100
+    },
+    {
+      "id": "011",
+      "section": "world",
+      "category": "physics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "college-physics",
+      "book_title": "College Physics",
+      "index_start": 200,
+      "count": 100
+    },
+    {
+      "id": "012",
+      "section": "world",
+      "category": "astronomy",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "astronomy",
+      "book_title": "Astronomy",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "013",
+      "section": "world",
+      "category": "astronomy",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "astronomy",
+      "book_title": "Astronomy",
+      "index_start": 100,
+      "count": 100
+    },
+    {
+      "id": "014",
+      "section": "world",
+      "category": "astronomy",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "astronomy",
+      "book_title": "Astronomy",
+      "index_start": 200,
+      "count": 100
+    },
+    {
+      "id": "015",
+      "section": "world",
+      "category": "cosmology",
+      "claim_intent": "fact",
+      "provider": "ntrs",
+      "lines": "queries/cosmology.jsonl"
+    },
+    {
+      "id": "016",
+      "section": "world",
+      "category": "mathematics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "introductory-statistics",
+      "book_title": "Introductory Statistics",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "017",
+      "section": "world",
+      "category": "mathematics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "college-algebra",
+      "book_title": "College Algebra",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "018",
+      "section": "world",
+      "category": "mathematics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "precalculus",
+      "book_title": "Precalculus",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "019",
+      "section": "world",
+      "category": "geography",
+      "claim_intent": "fact",
+      "provider": "ntrs",
+      "lines": "queries/geography.jsonl"
+    },
+    {
+      "id": "020",
+      "section": "world",
+      "category": "measurement",
+      "claim_intent": "fact",
+      "provider": "nist",
+      "lines": "queries/measurement.jsonl"
+    },
+    {
+      "id": "021",
+      "section": "world",
+      "category": "psychology",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "psychology",
+      "book_title": "Psychology",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "022",
+      "section": "world",
+      "category": "method",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/method.jsonl"
+    },
+    {
+      "id": "023",
+      "section": "world",
+      "category": "society",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "introduction-sociology-2e",
+      "book_title": "Introduction to Sociology 2e",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "024",
+      "section": "world",
+      "category": "politics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "american-government-3e",
+      "book_title": "American Government 3e",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "025",
+      "section": "world",
+      "category": "economics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "principles-economics-2e",
+      "book_title": "Principles of Economics 2e",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "026",
+      "section": "world",
+      "category": "economics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "principles-economics-2e",
+      "book_title": "Principles of Economics 2e",
+      "index_start": 100,
+      "count": 100
+    },
+    {
+      "id": "027",
+      "section": "world",
+      "category": "economics",
+      "claim_intent": "fact",
+      "provider": "openstax",
+      "book": "introduction-business",
+      "book_title": "Introduction to Business",
+      "index_start": 0,
+      "count": 100
+    },
+    {
+      "id": "028",
+      "section": "world",
+      "category": "economics",
+      "claim_intent": "fact",
+      "provider": "worldbank",
+      "indicators": [
+        {
+          "code": "SI.POV.DDAY",
+          "name": "Poverty headcount ratio at 3.00 dollars a day"
+        },
+        {
+          "code": "SI.POV.GINI",
+          "name": "Gini index"
+        },
+        {
+          "code": "SI.POV.NAHC",
+          "name": "Poverty headcount ratio at national poverty lines"
+        },
+        {
+          "code": "SI.DST.FRST.20",
+          "name": "Income share held by lowest 20 percent"
+        },
+        {
+          "code": "SI.POV.LMIC",
+          "name": "Poverty headcount ratio at 4.20 dollars a day"
+        },
+        {
+          "code": "EG.ELC.ACCS.ZS",
+          "name": "Access to electricity, percent of population"
+        },
+        {
+          "code": "DT.DOD.DECT.CD",
+          "name": "External debt stocks, total"
+        },
+        {
+          "code": "IQ.CPA.PROP.XQ",
+          "name": "CPIA property rights and rule-based governance rating"
+        },
+        {
+          "code": "NY.GDP.PCAP.PP.KD",
+          "name": "GDP per capita, PPP"
+        },
+        {
+          "code": "HD.HCI.OVRL",
+          "name": "Human Capital Index"
+        }
+      ],
+      "countries": [
+        {
+          "code": "NG",
+          "name": "Nigeria"
+        },
+        {
+          "code": "KE",
+          "name": "Kenya"
+        },
+        {
+          "code": "ET",
+          "name": "Ethiopia"
+        },
+        {
+          "code": "GH",
+          "name": "Ghana"
+        },
+        {
+          "code": "BD",
+          "name": "Bangladesh"
+        },
+        {
+          "code": "PK",
+          "name": "Pakistan"
+        },
+        {
+          "code": "TZ",
+          "name": "Tanzania"
+        },
+        {
+          "code": "UG",
+          "name": "Uganda"
+        },
+        {
+          "code": "IN",
+          "name": "India"
+        },
+        {
+          "code": "NP",
+          "name": "Nepal"
+        }
+      ]
+    },
+    {
+      "id": "029",
+      "section": "world",
+      "category": "development",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/development.jsonl"
+    },
+    {
+      "id": "030",
+      "section": "world",
+      "category": "climate",
+      "claim_intent": "fact",
+      "provider": "ntrs",
+      "lines": "queries/climate.jsonl"
+    },
+    {
+      "id": "031",
+      "section": "world",
+      "category": "earth",
+      "claim_intent": "fact",
+      "provider": "ntrs",
+      "lines": "queries/earth.jsonl"
+    },
+    {
+      "id": "032",
+      "section": "world",
+      "category": "nature",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/nature.jsonl"
+    },
+    {
+      "id": "033",
+      "section": "world",
+      "category": "technology",
+      "claim_intent": "fact",
+      "provider": "ntrs",
+      "lines": "queries/technology.jsonl"
+    },
+    {
+      "id": "034",
+      "section": "world",
+      "category": "history",
+      "claim_intent": "fact",
+      "provider": "gutendex",
+      "lines": "queries/history.jsonl"
+    },
+    {
+      "id": "035",
+      "section": "world",
+      "category": "philosophy",
+      "claim_intent": "interpretation",
+      "provider": "gutendex",
+      "lines": "queries/philosophy.jsonl"
+    },
+    {
+      "id": "036",
+      "section": "world",
+      "category": "law",
+      "claim_intent": "fact",
+      "parts": [
+        {
+          "provider": "openstax",
+          "book": "introduction-intellectual-property",
+          "book_title": "Introduction to Intellectual Property",
+          "index_start": 0,
+          "count": 63
+        },
+        {
+          "provider": "gutendex",
+          "lines": "queries/law.jsonl"
+        }
+      ]
+    },
+    {
+      "id": "037",
+      "section": "world",
+      "category": "arts",
+      "claim_intent": "fact",
+      "provider": "aic",
+      "lines": "queries/arts.jsonl"
+    },
+    {
+      "id": "038",
+      "section": "world",
+      "category": "religion",
+      "claim_intent": "interpretation",
+      "provider": "gutendex",
+      "lines": "queries/religion.jsonl"
+    },
+    {
+      "id": "039",
+      "section": "world",
+      "category": "language",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/language.jsonl"
+    },
+    {
+      "id": "040",
+      "section": "world",
+      "category": "everyday",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/everyday.jsonl"
+    },
+    {
+      "id": "041",
+      "section": "world",
+      "category": "science",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/science.jsonl"
+    },
+    {
+      "id": "042",
+      "section": "world",
+      "category": "biology",
+      "claim_intent": "fact",
+      "provider": "europepmc",
+      "lines": "queries/biology-papers.jsonl"
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+{"title": "CC-BY paper: published experiment reproducibility, empirical study", "query": "published experiment reproducibility, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: published experiment reproducibility, method", "query": "published experiment reproducibility, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: published experiment reproducibility, dataset", "query": "published experiment reproducibility, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: published experiment reproducibility, limitation", "query": "published experiment reproducibility, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: published experiment reproducibility, review", "query": "published experiment reproducibility, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: open research data, empirical study", "query": "open research data, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: open research data, method", "query": "open research data, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: open research data, dataset", "query": "open research data, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: open research data, limitation", "query": "open research data, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: open research data, review", "query": "open research data, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: peer review reliability, empirical study", "query": "peer review reliability, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: peer review reliability, method", "query": "peer review reliability, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: peer review reliability, dataset", "query": "peer review reliability, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: peer review reliability, limitation", "query": "peer review reliability, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: peer review reliability, review", "query": "peer review reliability, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: citation bias, empirical study", "query": "citation bias, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: citation bias, method", "query": "citation bias, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: citation bias, dataset", "query": "citation bias, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: citation bias, limitation", "query": "citation bias, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: citation bias, review", "query": "citation bias, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: selective reporting, empirical study", "query": "selective reporting, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: selective reporting, method", "query": "selective reporting, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: selective reporting, dataset", "query": "selective reporting, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: selective reporting, limitation", "query": "selective reporting, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: selective reporting, review", "query": "selective reporting, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: protocol registration, empirical study", "query": "protocol registration, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: protocol registration, method", "query": "protocol registration, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: protocol registration, dataset", "query": "protocol registration, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: protocol registration, limitation", "query": "protocol registration, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: protocol registration, review", "query": "protocol registration, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: laboratory notebook practice, empirical study", "query": "laboratory notebook practice, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: laboratory notebook practice, method", "query": "laboratory notebook practice, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: laboratory notebook practice, dataset", "query": "laboratory notebook practice, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: laboratory notebook practice, limitation", "query": "laboratory notebook practice, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: laboratory notebook practice, review", "query": "laboratory notebook practice, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: measurement traceability, empirical study", "query": "measurement traceability, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: measurement traceability, method", "query": "measurement traceability, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: measurement traceability, dataset", "query": "measurement traceability, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: measurement traceability, limitation", "query": "measurement traceability, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: measurement traceability, review", "query": "measurement traceability, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: interlaboratory comparison, empirical study", "query": "interlaboratory comparison, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: interlaboratory comparison, method", "query": "interlaboratory comparison, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: interlaboratory comparison, dataset", "query": "interlaboratory comparison, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: interlaboratory comparison, limitation", "query": "interlaboratory comparison, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: interlaboratory comparison, review", "query": "interlaboratory comparison, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: negative result publication, empirical study", "query": "negative result publication, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: negative result publication, method", "query": "negative result publication, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: negative result publication, dataset", "query": "negative result publication, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: negative result publication, limitation", "query": "negative result publication, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: negative result publication, review", "query": "negative result publication, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: software citation, empirical study", "query": "software citation, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: software citation, method", "query": "software citation, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: software citation, dataset", "query": "software citation, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: software citation, limitation", "query": "software citation, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: software citation, review", "query": "software citation, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: data repository persistence, empirical study", "query": "data repository persistence, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: data repository persistence, method", "query": "data repository persistence, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: data repository persistence, dataset", "query": "data repository persistence, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: data repository persistence, limitation", "query": "data repository persistence, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: data repository persistence, review", "query": "data repository persistence, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: authorship contribution statements, empirical study", "query": "authorship contribution statements, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: authorship contribution statements, method", "query": "authorship contribution statements, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: authorship contribution statements, dataset", "query": "authorship contribution statements, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: authorship contribution statements, limitation", "query": "authorship contribution statements, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: authorship contribution statements, review", "query": "authorship contribution statements, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: conflict of interest disclosure, empirical study", "query": "conflict of interest disclosure, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: conflict of interest disclosure, method", "query": "conflict of interest disclosure, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: conflict of interest disclosure, dataset", "query": "conflict of interest disclosure, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: conflict of interest disclosure, limitation", "query": "conflict of interest disclosure, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: conflict of interest disclosure, review", "query": "conflict of interest disclosure, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: image duplication detection, empirical study", "query": "image duplication detection, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: image duplication detection, method", "query": "image duplication detection, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: image duplication detection, dataset", "query": "image duplication detection, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: image duplication detection, limitation", "query": "image duplication detection, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: image duplication detection, review", "query": "image duplication detection, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: statistical power of studies, empirical study", "query": "statistical power of studies, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: statistical power of studies, method", "query": "statistical power of studies, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: statistical power of studies, dataset", "query": "statistical power of studies, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: statistical power of studies, limitation", "query": "statistical power of studies, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: statistical power of studies, review", "query": "statistical power of studies, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: effect size reporting, empirical study", "query": "effect size reporting, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: effect size reporting, method", "query": "effect size reporting, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: effect size reporting, dataset", "query": "effect size reporting, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: effect size reporting, limitation", "query": "effect size reporting, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: effect size reporting, review", "query": "effect size reporting, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: preprint version changes, empirical study", "query": "preprint version changes, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: preprint version changes, method", "query": "preprint version changes, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: preprint version changes, dataset", "query": "preprint version changes, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: preprint version changes, limitation", "query": "preprint version changes, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: preprint version changes, review", "query": "preprint version changes, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: retraction notices, empirical study", "query": "retraction notices, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: retraction notices, method", "query": "retraction notices, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: retraction notices, dataset", "query": "retraction notices, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: retraction notices, limitation", "query": "retraction notices, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: retraction notices, review", "query": "retraction notices, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: reagent identifiers, empirical study", "query": "reagent identifiers, empirical study AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: reagent identifiers, method", "query": "reagent identifiers, method AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: reagent identifiers, dataset", "query": "reagent identifiers, dataset AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: reagent identifiers, limitation", "query": "reagent identifiers, limitation AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
+{"title": "CC-BY paper: reagent identifiers, review", "query": "reagent identifiers, review AND OPEN_ACCESS:y AND LICENSE:\"cc by\""}
