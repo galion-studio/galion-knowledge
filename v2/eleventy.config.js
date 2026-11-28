@@ -70,10 +70,13 @@ module.exports = function (eleventyConfig) {
   if (!cardgenDir) {
     eleventyConfig.ignores.add("src/review/**");
   } else {
+    const reviewServer = require("./src/review/server");
+    reviewServer.bindLoopback();
     eleventyConfig.addPassthroughCopy({ "src/review/review.css": "review/review.css" });
     eleventyConfig.addPassthroughCopy({ "src/review/review.js": "review/review.js" });
     eleventyConfig.setServerOptions({
-      middleware: [require("./src/review/server").middleware],
+      host: "127.0.0.1",
+      middleware: [reviewServer.middleware],
     });
   }
 

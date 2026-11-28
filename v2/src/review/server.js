@@ -1,7 +1,22 @@
 "use strict";
 
 // Eleventy dev-server hook. Does not listen by itself.
+// Dev server 2.1.2 listens with { port } only, which is every interface.
+// bindLoopback() makes that listen call use 127.0.0.1. Nothing calls it
+// until eleventy.config.js loads this file for a review serve.
 // Live card JSON and decisions are answered only for a loopback client.
+
+const HOST = "127.0.0.1";
+
+function bindLoopback() {
+  const DevServer = require("@11ty/eleventy-dev-server");
+  if (!DevServer || typeof DevServer.prototype._serverListen !== "function") {
+    throw new Error("Eleventy dev server cannot be bound to 127.0.0.1");
+  }
+  DevServer.prototype._serverListen = function (port) {
+    this.server.listen({ port, host: HOST });
+  };
+}
 
 const { loadPublic, appendDecision } = require("./io");
 
@@ -116,4 +131,4 @@ function middleware(req, res, next) {
     });
 }
 
-module.exports = { middleware };
+module.exports = { middleware, bindLoopback, HOST };
