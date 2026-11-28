@@ -1,0 +1,25 @@
+---
+layout: base.njk
+title: Card review
+description: Local review of generated cards. Not part of the published knowledge.
+eleventyExcludeFromCollections: true
+---
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="{{ "/review/review.css" | url }}?v={{ assetVersion }}">
+<article class="article age review">
+  <header class="age-hero">
+    <p class="age-mark">
+      <span class="age-word" role="img" aria-label="G.A.L.I.O.N.">{% for letter in ["G", "A", "L", "I", "O", "N"] %}<span class="age-l" style="--i: {{ loop.index0 }}">{{ letter }}</span><span class="age-d" style="--i: {{ loop.index0 }}">.</span>{% endfor %}</span>
+      <span class="age-mark-sub">Card review</span>
+    </p>
+    <h1>Read the quote. Keep it, or drop it.</h1>
+    <p class="lede">Local only. A kept card and a dropped card are written beside the generated cards, never into this site.</p>
+    <p class="age-aside"><span>Not published knowledge</span> · <span>Show more hides the rest</span></p>
+  </header>
+  <div id="review-root">
+    <p class="review-wait">Opening the local folder…</p>
+  </div>
+  <noscript><p class="review-wait">JavaScript is off, so the cards stay hidden.</p></noscript>
+  <script id="review-boot" type="application/json">{{ review | json | safe }}</script>
+</article>
+<script src="{{ "/review/review.js" | url }}?v={{ assetVersion }}" defer></script>
