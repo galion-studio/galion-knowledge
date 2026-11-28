@@ -65,6 +65,21 @@ module.exports = function (eleventyConfig) {
   eleventyConfig.addWatchTarget("data/catalog.json");
   eleventyConfig.addWatchTarget("data/schema.json");
 
+  // Local card review. The page is left out of the build unless this is set.
+  const cardgenDir = (process.env.GALION_CARDGEN_DIR || "").trim();
+  if (!cardgenDir) {
+    eleventyConfig.ignores.add("src/review/**");
+  } else {
+    const reviewServer = require("./src/review/server");
+    reviewServer.bindLoopback();
+    eleventyConfig.addPassthroughCopy({ "src/review/review.css": "review/review.css" });
+    eleventyConfig.addPassthroughCopy({ "src/review/review.js": "review/review.js" });
+    eleventyConfig.setServerOptions({
+      host: "127.0.0.1",
+      middleware: [reviewServer.middleware],
+    });
+  }
+
   eleventyConfig.addFilter("md", (value) => markdown.render(value || ""));
   eleventyConfig.addFilter("json", (value) =>
     JSON.stringify(value).replace(/</g, "\\u003c")
@@ -173,6 +188,14 @@ module.exports = function (eleventyConfig) {
       path.join(output, "horbm/interactive"),
       assetVersion(),
     ], { cwd: repoRoot, stdio: "inherit", timeout: 20000 });
+  });
+
+  eleventyConfig.on("eleventy.after", ({ dir }) => {
+    if ((process.env.GALION_CARDGEN_DIR || "").trim()) return;
+    const output = path.isAbsolute(dir.output) ? dir.output : path.join(process.cwd(), dir.output);
+    const reviewOut = path.join(output, "review");
+    if (path.relative(output, reviewOut) !== "review") return;
+    fs.rmSync(reviewOut, { recursive: true, force: true });
   });
 
   eleventyConfig.addFilter("searchIndex", (cards) =>
