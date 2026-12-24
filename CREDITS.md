@@ -1,6 +1,19 @@
 # Credits
 
-Galion Knowledge card generation. Checked 2026-11-28.
+Galion Knowledge. Open projects used by the V2 site and by card generation.
+
+## V2 site
+
+| Project | Version | Licence | How it is used |
+| --- | --- | --- | --- |
+| [Eleventy](https://www.11ty.dev/) | 3 | MIT | Builds the static V2 site from `v2/`. |
+| [Three.js](https://threejs.org/) | 0.161 | MIT | Vendored under `v2/src/assets/vendor/` for the knowledge orb. Licence text: `v2/src/assets/vendor/THREE-LICENSE`. |
+| [Lucide](https://lucide.dev/) | 0.378 | ISC | Icon set used by the V2 pages. Licence note: `v2/src/assets/vendor/LUCIDE-LICENSE`. |
+| [Python 3 standard library](https://docs.python.org/3/library/) | 3 | PSF | `v2/serve.py` and the laptop smoke census. No third-party Python packages. |
+
+## Card generation
+
+Checked 2026-11-28.
 
 The runner in `tools/cardgen/run/` is original code, MIT, Copyright (c) 2026 Galion Labs, same terms as the repository `LICENSE`. No third-party source was copied into it. It links nothing. It uses the Python standard library, the Node.js standard library, bash, and `awk`. Those are the system interpreters, not packages added here.
 
