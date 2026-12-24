@@ -25,6 +25,8 @@ cd galion-knowledge-<version>
 python3 serve.py
 ```
 
+On Windows, unpack the `.zip` and double-click `start-windows.bat`. That launcher runs `py -3 serve.py`, or `python serve.py` if `py` is absent, and opens the same loopback URL.
+
 4. Open [http://127.0.0.1:3015](http://127.0.0.1:3015). Open a card. The page shows the claim, the source, the date, and the speaker. A missing card returns 404. Unknown stays unknown.
 
 `serve.py` uses only the Python standard library. It binds `127.0.0.1` only. Stop it with Ctrl+C.

@@ -17,7 +17,35 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 V2_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 REPO_ROOT=$(cd "$V2_DIR/.." && pwd)
 CARDS_DIR="$V2_DIR/data/cards"
+SHARDS_DIR="$V2_DIR/shards"
 SKIP_BUILD=0
+
+ensure_writable_tmpdir() {
+  local d="${TMPDIR:-/tmp}"
+  if [[ -d "$d" && -w "$d" ]]; then
+    return 0
+  fi
+  local fallback="$REPO_ROOT/dist/.tmp"
+  mkdir -p "$fallback"
+  export TMPDIR="$fallback"
+  export TMP="$fallback"
+  export TEMP="$fallback"
+}
+
+ensure_writable_cargo_home() {
+  local home="${CARGO_HOME:-$HOME/.cargo}"
+  local registry="$home/registry"
+  if [[ -d "$home" && -w "$home" ]]; then
+    if [[ ! -e "$registry" || ( -d "$registry" && -w "$registry" ) ]]; then
+      return 0
+    fi
+  fi
+  export CARGO_HOME="$REPO_ROOT/dist/.cargo-home"
+  mkdir -p "$CARGO_HOME"
+  echo "stranger-smoke: CARGO_HOME was not writable; using $CARGO_HOME"
+}
+
+ensure_writable_tmpdir
 
 for arg in "$@"; do
   case "$arg" in
@@ -43,69 +71,98 @@ STRANGER_EXIT="not run"
 
 echo "=== Step A: card census ==="
 set +e
-python3 - "$CARDS_DIR" <<'PY'
+python3 - "$CARDS_DIR" "$SHARDS_DIR" <<'PY'
 import json
 import os
 import sys
 
-root = sys.argv[1]
-if not os.path.isdir(root):
-    print(f"census: missing cards directory: {root}", file=sys.stderr)
+cards_root = sys.argv[1]
+shards_root = sys.argv[2]
+if not os.path.isdir(cards_root):
+    print(f"census: missing cards directory: {cards_root}", file=sys.stderr)
     sys.exit(1)
 
+def inspect(path, rel):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            card = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"census: invalid JSON {rel}: {exc}", file=sys.stderr)
+        return None
+    if not isinstance(card, dict):
+        print(f"census: {rel} is not a JSON object", file=sys.stderr)
+        return None
+    return card
+
+def tally(card, stats):
+    sources = card.get("sources")
+    status = str(card.get("status") or "")
+    has_url = False
+    if isinstance(sources, list):
+        if len(sources) == 0:
+            stats["empty_sources"] += 1
+        for source in sources:
+            if isinstance(source, dict) and str(source.get("url") or "").strip():
+                has_url = True
+                break
+    else:
+        stats["empty_sources"] += 1
+    if has_url:
+        stats["sourced"] += 1
+    if "unsourced - needs review" in status.lower() or status.lower().startswith("unsourced"):
+        stats["unsourced_status"] += 1
+
+stats = {"sourced": 0, "unsourced_status": 0, "empty_sources": 0}
 by_folder = {}
-total = 0
-sourced = 0
-unsourced_status = 0
-empty_sources = 0
+base_total = 0
+shard_total = 0
 invalid = 0
 
-for dirpath, dirnames, filenames in os.walk(root):
+for dirpath, dirnames, filenames in os.walk(cards_root):
     dirnames.sort()
     for name in sorted(filenames):
         if not name.endswith(".json"):
             continue
         path = os.path.join(dirpath, name)
-        rel = os.path.relpath(path, root)
+        rel = os.path.relpath(path, cards_root)
         top = rel.split(os.sep, 1)[0] if os.sep in rel else "."
         by_folder[top] = by_folder.get(top, 0) + 1
-        total += 1
-        try:
-            with open(path, encoding="utf-8") as fh:
-                card = json.load(fh)
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"census: invalid JSON {rel}: {exc}", file=sys.stderr)
+        base_total += 1
+        card = inspect(path, os.path.join("data/cards", rel))
+        if card is None:
             invalid += 1
             continue
-        if not isinstance(card, dict):
-            print(f"census: {rel} is not a JSON object", file=sys.stderr)
-            invalid += 1
-            continue
-        sources = card.get("sources")
-        status = str(card.get("status") or "")
-        has_url = False
-        if isinstance(sources, list):
-            if len(sources) == 0:
-                empty_sources += 1
-            for source in sources:
-                if isinstance(source, dict) and str(source.get("url") or "").strip():
-                    has_url = True
-                    break
-        else:
-            empty_sources += 1
-        if has_url:
-            sourced += 1
-        if "unsourced - needs review" in status.lower() or status.lower().startswith("unsourced"):
-            unsourced_status += 1
+        tally(card, stats)
 
-print(f"total json files: {total}")
+if os.path.isdir(shards_root):
+    for shard_id in sorted(os.listdir(shards_root)):
+        cards_dir = os.path.join(shards_root, shard_id, "cards")
+        if not os.path.isdir(cards_dir):
+            continue
+        for name in sorted(os.listdir(cards_dir)):
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(cards_dir, name)
+            if not os.path.isfile(path):
+                continue
+            shard_total += 1
+            card = inspect(path, os.path.join("shards", shard_id, "cards", name))
+            if card is None:
+                invalid += 1
+                continue
+            tally(card, stats)
+
+combined = base_total + shard_total
+print(f"base cards (v2/data/cards): {base_total}")
 for folder in sorted(by_folder):
     print(f"  {folder}: {by_folder[folder]}")
-print(f"sourced (at least one source url): {sourced}")
-print(f"status unsourced - needs review: {unsourced_status}")
-print(f"empty sources: {empty_sources}")
+print(f"shard cards (v2/shards/*/cards): {shard_total}")
+print(f"combined total: {combined}")
+print(f"sourced (at least one source url): {stats['sourced']}")
+print(f"status unsourced - needs review: {stats['unsourced_status']}")
+print(f"empty sources: {stats['empty_sources']}")
 print(f"invalid json: {invalid}")
-if total == 0 or invalid:
+if combined == 0 or invalid:
     sys.exit(1)
 PY
 CENSUS_EXIT=$?
@@ -142,6 +199,7 @@ if [[ -n "$GATE_BIN" ]]; then
     --config "$V2_DIR/tools/truth-gate/truth-gate.toml"
   GATE_EXIT=$?
 elif command -v cargo >/dev/null 2>&1; then
+  ensure_writable_cargo_home
   cargo run --manifest-path "$V2_DIR/tools/truth-gate/Cargo.toml" --quiet -- \
     --cards "$V2_DIR/data/cards" \
     --shards "$V2_DIR/shards" \
@@ -184,7 +242,10 @@ fail_stranger() {
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if [[ ! -d "$V2_DIR/node_modules" ]]; then
-    (cd "$V2_DIR" && npm install) || fail_stranger "npm install failed"
+    if ! (cd "$V2_DIR" && npm ci); then
+      echo "stranger-smoke: npm ci failed; falling back to npm install --no-save"
+      (cd "$V2_DIR" && npm install --no-save) || fail_stranger "npm ci and npm install --no-save failed"
+    fi
   fi
   (cd "$V2_DIR" && npm run build) || fail_stranger "npm run build failed"
 else
